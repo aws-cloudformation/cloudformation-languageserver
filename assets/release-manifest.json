@@ -6,9 +6,147 @@
   "alpha": [],
   "beta": [
     {
+      "serverVersion": "1.15.0-beta",
+      "tag": "v1.15.0-beta",
+      "latest": true,
+      "isDelisted": false,
+      "targets": [
+        {
+          "platform": "darwin",
+          "arch": "arm64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-darwin-arm64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-darwin-arm64-node24.zip",
+              "hashes": [],
+              "bytes": 52454462
+            }
+          ]
+        },
+        {
+          "platform": "darwin",
+          "arch": "x64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-darwin-x64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-darwin-x64-node24.zip",
+              "hashes": [],
+              "bytes": 52606521
+            }
+          ]
+        },
+        {
+          "platform": "linux",
+          "arch": "arm64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-linux-arm64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-linux-arm64-node24.zip",
+              "hashes": [],
+              "bytes": 57039670
+            }
+          ]
+        },
+        {
+          "platform": "linux",
+          "arch": "x64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-linux-x64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-linux-x64-node24.zip",
+              "hashes": [],
+              "bytes": 57299498
+            }
+          ]
+        },
+        {
+          "platform": "linuxglib2.28",
+          "arch": "arm64",
+          "nodejs": "18",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-linuxglib2.28-arm64-node18.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-linuxglib2.28-arm64-node18.zip",
+              "hashes": [],
+              "bytes": 57483958
+            }
+          ]
+        },
+        {
+          "platform": "linuxglib2.28",
+          "arch": "x64",
+          "nodejs": "18",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-linuxglib2.28-x64-node18.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-linuxglib2.28-x64-node18.zip",
+              "hashes": [],
+              "bytes": 57870146
+            }
+          ]
+        },
+        {
+          "platform": "win32",
+          "arch": "arm64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-win32-arm64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-win32-arm64-node24.zip",
+              "hashes": [],
+              "bytes": 52510842
+            }
+          ]
+        },
+        {
+          "platform": "windows",
+          "arch": "arm64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-win32-arm64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-win32-arm64-node24.zip",
+              "hashes": [],
+              "bytes": 52510842
+            }
+          ]
+        },
+        {
+          "platform": "win32",
+          "arch": "x64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-win32-x64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-win32-x64-node24.zip",
+              "hashes": [],
+              "bytes": 52922390
+            }
+          ]
+        },
+        {
+          "platform": "windows",
+          "arch": "x64",
+          "nodejs": "24",
+          "contents": [
+            {
+              "filename": "cloudformation-languageserver-1.15.0-beta-win32-x64-node24.zip",
+              "url": "https://github.com/aws-cloudformation/cloudformation-languageserver/releases/download/v1.15.0-beta/cloudformation-languageserver-1.15.0-beta-win32-x64-node24.zip",
+              "hashes": [],
+              "bytes": 52922390
+            }
+          ]
+        }
+      ]
+    },
+    {
       "serverVersion": "1.14.0-beta",
       "tag": "v1.14.0-beta",
-      "latest": true,
+      "latest": false,
       "isDelisted": false,
       "targets": [
         {
