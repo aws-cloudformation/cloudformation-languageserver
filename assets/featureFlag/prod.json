@@ -46,11 +46,11 @@
         },
         "FileDb": {
             "enabled": true,
-            "fleetPercentage": 75
+            "fleetPercentage": 100
         },
         "CfnValidate": {
             "enabled": true,
-            "fleetPercentage": 20
+            "fleetPercentage": 25
         }
     }
 }
