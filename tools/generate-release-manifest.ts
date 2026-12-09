@@ -51,6 +51,8 @@ const DELISTED_VERSIONS = new Set(
         '1.8.0',
         '1.9.0',
         '1.10.0',
+        '1.12.0',
+        '1.14.0',
     ].flatMap((v) => {
         return [`v${v}`, `v${v}-beta`, `v${v}-alpha`];
     }),
