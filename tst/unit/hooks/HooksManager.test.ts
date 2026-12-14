@@ -619,6 +619,100 @@ describe('HooksManager', () => {
 
             expect(hooks.map((h) => h.typeName).toSorted()).toEqual(['Hook1', 'Hook2']);
         });
+
+        it('reuses the drained hook list across calls until membership changes', async () => {
+            pagedMock.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }] });
+
+            await pagedManager.listAllHooksDetailed();
+            await pagedManager.listAllHooksDetailed();
+            expect(pagedMock.listHooks).toHaveBeenCalledTimes(1);
+            expect(pagedMock.getHookConfiguration).toHaveBeenCalledTimes(1);
+
+            pagedManager.invalidateHookConfiguration('Hook1');
+            await pagedManager.listAllHooksDetailed();
+            expect(pagedMock.listHooks).toHaveBeenCalledTimes(1);
+            expect(pagedMock.getHookConfiguration).toHaveBeenCalledTimes(2);
+
+            pagedManager.invalidateHookMembership({ typeName: 'Hook2' });
+            await pagedManager.listAllHooksDetailed();
+            expect(pagedMock.listHooks).toHaveBeenCalledTimes(2);
+            expect(pagedMock.getHookConfiguration).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not move the paged listHooks cursor', async () => {
+            pagedMock.listHooks
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }], nextToken: 'tree-token' })
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }], nextToken: 'drain-token' })
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook2', TypeArn: 'arn:2' }], nextToken: undefined })
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook3', TypeArn: 'arn:3' }], nextToken: undefined });
+
+            await pagedManager.listHooks();
+            await pagedManager.listAllHooksDetailed();
+            const more = await pagedManager.listHooks(true);
+
+            expect(pagedMock.listHooks).toHaveBeenLastCalledWith('tree-token');
+            expect(more.hooks.map((h) => h.typeName)).toEqual(['Hook1', 'Hook3']);
+        });
+    });
+
+    describe('configuration cache', () => {
+        let cfgManager: HooksManager;
+        let cfgMock: {
+            listHooks: ReturnType<typeof vi.fn>;
+            describeHook: ReturnType<typeof vi.fn>;
+            getHookConfiguration: ReturnType<typeof vi.fn<(typeName: string) => Promise<string>>>;
+        };
+
+        beforeEach(() => {
+            cfgMock = {
+                listHooks: vi.fn(),
+                describeHook: vi.fn(),
+                getHookConfiguration: vi
+                    .fn<(typeName: string) => Promise<string>>()
+                    .mockImplementation((typeName) => Promise.resolve(`{"t":"${typeName}"}`)),
+            };
+            cfgManager = new HooksManager(cfgMock as unknown as CfnService);
+        });
+
+        it('getConfiguration reads each hook once within the ttl', async () => {
+            expect(await cfgManager.getConfiguration('A')).toBe('{"t":"A"}');
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+
+            expect(cfgMock.getHookConfiguration).toHaveBeenCalledTimes(2);
+        });
+
+        it('invalidateHookConfiguration refetches only the written hook', async () => {
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+            cfgManager.invalidateHookConfiguration('A');
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+
+            expect(cfgMock.getHookConfiguration.mock.calls.map(([t]) => t)).toEqual(['A', 'B', 'A']);
+        });
+
+        it('invalidateHookMembership by an unknown arn drops every cached configuration', async () => {
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+            cfgManager.invalidateHookMembership({ arn: 'arn:unknown' });
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+
+            expect(cfgMock.getHookConfiguration).toHaveBeenCalledTimes(4);
+        });
+
+        it('invalidateHookMembership by a listed arn drops only that hook', async () => {
+            cfgMock.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'A', TypeArn: 'arn:a' }] });
+            await cfgManager.listHooks();
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+            cfgManager.invalidateHookMembership({ arn: 'arn:a' });
+            await cfgManager.getConfiguration('A');
+            await cfgManager.getConfiguration('B');
+
+            expect(cfgMock.getHookConfiguration.mock.calls.map(([t]) => t)).toEqual(['A', 'B', 'A']);
+        });
     });
 
     describe('runExclusiveForType()', () => {

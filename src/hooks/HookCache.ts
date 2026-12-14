@@ -1,7 +1,9 @@
 import { LRUCache } from 'lru-cache';
+import type { HookSummary } from './HooksRequestType';
 
 const DefaultTtlMs = 60_000;
 const DefaultMaxEntries = 100;
+const HookListKey = 'all';
 
 export type HookCacheOptions = {
     ttlMs?: number;
@@ -9,14 +11,17 @@ export type HookCacheOptions = {
     now?: () => number;
 };
 
-type LoaderContext = {
-    loader: () => Promise<string>;
+type LoaderContext<V> = {
+    loader: () => Promise<V>;
 };
 
-type StringCache = LRUCache<string, string, LoaderContext>;
+type Cache<V extends NonNullable<unknown>> = LRUCache<string, V, LoaderContext<V>>;
 
-function createCache(ttlMs: number, maxEntries: number, now: () => number): StringCache {
-    return new LRUCache<string, string, LoaderContext>({
+// ignoreFetchAbort lets a caller keep the value of a fetch that was in flight when its key was
+// deleted, while lru-cache still drops that value instead of writing it back. Invalidating after
+// a write therefore cannot be undone by a read that started before the write.
+function createCache<V extends NonNullable<unknown>>(ttlMs: number, maxEntries: number, now: () => number): Cache<V> {
+    return new LRUCache<string, V, LoaderContext<V>>({
         max: Math.max(1, maxEntries),
         ttl: ttlMs,
         ttlResolution: 0,
@@ -27,7 +32,11 @@ function createCache(ttlMs: number, maxEntries: number, now: () => number): Stri
     });
 }
 
-async function load(cache: StringCache, key: string, loader: () => Promise<string>): Promise<string> {
+async function load<V extends NonNullable<unknown>>(
+    cache: Cache<V>,
+    key: string,
+    loader: () => Promise<V>,
+): Promise<V> {
     const value = await cache.fetch(key, { context: { loader } });
     if (value === undefined) {
         throw new Error(`Hook cache loader returned no value for ${key}`);
@@ -36,12 +45,14 @@ async function load(cache: StringCache, key: string, loader: () => Promise<strin
 }
 
 export class HookCache {
-    private readonly configs: StringCache;
-    private readonly rules: StringCache;
+    private readonly configs: Cache<string>;
+    private readonly rules: Cache<string>;
+    private readonly hookLists: Cache<HookSummary[]>;
 
     constructor({ ttlMs = DefaultTtlMs, maxEntries = DefaultMaxEntries, now = Date.now }: HookCacheOptions = {}) {
         this.configs = createCache(ttlMs, maxEntries, now);
         this.rules = createCache(ttlMs, maxEntries, now);
+        this.hookLists = createCache(ttlMs, 1, now);
     }
 
     async getConfiguration(typeName: string, loader: () => Promise<string>): Promise<string> {
@@ -52,12 +63,29 @@ export class HookCache {
         return await load(this.rules, s3Uri, loader);
     }
 
+    async getHookList(loader: () => Promise<HookSummary[]>): Promise<HookSummary[]> {
+        return await load(this.hookLists, HookListKey, loader);
+    }
+
+    invalidateConfiguration(typeName: string): void {
+        this.configs.delete(typeName);
+    }
+
+    invalidateAllConfigurations(): void {
+        this.configs.clear();
+    }
+
     invalidateRuleContent(s3Uri: string): void {
         this.rules.delete(s3Uri);
+    }
+
+    invalidateHookList(): void {
+        this.hookLists.clear();
     }
 
     invalidateAll(): void {
         this.configs.clear();
         this.rules.clear();
+        this.hookLists.clear();
     }
 }

@@ -110,10 +110,20 @@ function parseS3Uri(s3Uri: string): { bucket: string; key: string } {
     }
 }
 
+function guardHookAlias(desiredState: string): string | undefined {
+    const alias = (JSON.parse(desiredState) as Record<string, unknown>).Alias;
+    return typeof alias === 'string' ? alias : undefined;
+}
+
 export function listHooksHandler(components: HooksComponents): RequestHandler<ListHooksParams, ListHooksResult, void> {
     return async (params) => {
         try {
             const parsed = parseWithPrettyError(parseListHooksParams, params);
+            if (!parsed.loadMore) {
+                // A first-page listing is the tree loading or the user pressing Refresh, so changes made
+                // outside the IDE should show without waiting for the cache to expire.
+                components.hooksManager.clearCache();
+            }
             return await components.hooksManager.listHooks(parsed.loadMore);
         } catch (error) {
             handleLspError(error, 'listHooks');
@@ -258,7 +268,7 @@ async function applyHookConfigurationUpdate(
         typeName,
         configuration: JSON.stringify(config),
     });
-    components.hooksManager.clearCache();
+    components.hooksManager.invalidateHookConfiguration(typeName);
     return response.ConfigurationArn;
 }
 
@@ -313,7 +323,7 @@ export function createGuardHookHandler(
                 'AWS::CloudFormation::GuardHook',
                 parsed.desiredState,
             );
-            components.hooksManager.clearCache();
+            components.hooksManager.invalidateHookMembership({ typeName: guardHookAlias(parsed.desiredState) });
             if (progress.OperationStatus !== 'SUCCESS') {
                 throw new Error(
                     `Guard Hook creation failed: ${progress.ErrorCode ?? 'Unknown'} — ${progress.StatusMessage ?? ''}`,
@@ -418,7 +428,7 @@ export function activateHookHandler(
         try {
             const parsed = parseWithPrettyError(parseActivateHookParams, params);
             const response = await components.cfnService.activateHook(parsed);
-            components.hooksManager.clearCache();
+            components.hooksManager.invalidateHookMembership({ typeName: parsed.typeNameAlias ?? parsed.typeName });
             return { arn: response.Arn };
         } catch (error) {
             handleLspError(error, 'activateHook');
@@ -433,7 +443,7 @@ export function deactivateHookHandler(
         try {
             const parsed = parseWithPrettyError(parseDeactivateHookParams, params);
             await components.cfnService.deactivateHook(parsed);
-            components.hooksManager.clearCache();
+            components.hooksManager.invalidateHookMembership(parsed);
             return {};
         } catch (error) {
             handleLspError(error, 'deactivateHook');
@@ -451,7 +461,7 @@ export function setHookConfigurationHandler(
                 typeName: parsed.typeName,
                 configuration: parsed.configuration,
             });
-            components.hooksManager.clearCache();
+            components.hooksManager.invalidateHookConfiguration(parsed.typeName);
             return { configurationArn: response.ConfigurationArn };
         } catch (error) {
             handleLspError(error, 'setHookConfiguration');
@@ -465,7 +475,7 @@ export function getHookConfigurationHandler(
     return async (params) => {
         try {
             const parsed = parseWithPrettyError(parseGetHookConfigurationParams, params);
-            const configuration = await components.cfnService.getHookConfiguration(parsed.typeName);
+            const configuration = await components.hooksManager.getConfiguration(parsed.typeName);
             return { configuration };
         } catch (error) {
             handleLspError(error, 'getHookConfiguration');

@@ -94,17 +94,23 @@ export class HooksManager {
 
     public async listHooksDetailed(loadMore?: boolean): Promise<ListHooksDetailedResult> {
         const listed = await this.listHooks(loadMore);
+        return { hooks: await this.withConfigurations(listed.hooks), nextToken: listed.nextToken };
+    }
+
+    public async getConfiguration(typeName: string): Promise<string> {
+        return await this.hookCache.getConfiguration(typeName, () => this.cfnService.getHookConfiguration(typeName));
+    }
+
+    private async withConfigurations(hooks: HookSummary[]): Promise<DetailedHook[]> {
         const detailed: DetailedHook[] = [];
-        for (let i = 0; i < listed.hooks.length; i += DetailedFetchConcurrency) {
-            const batch = listed.hooks.slice(i, i + DetailedFetchConcurrency);
+        for (let i = 0; i < hooks.length; i += DetailedFetchConcurrency) {
+            const batch = hooks.slice(i, i + DetailedFetchConcurrency);
             const resolved = await Promise.all(
                 batch.map(async (hook) => {
                     let parsed: ParsedHookConfiguration;
                     let configuration: string | undefined;
                     try {
-                        configuration = await this.hookCache.getConfiguration(hook.typeName, () =>
-                            this.cfnService.getHookConfiguration(hook.typeName),
-                        );
+                        configuration = await this.getConfiguration(hook.typeName);
                         parsed = parseHookConfiguration(configuration);
                     } catch (error) {
                         log.warn(error, `Failed to read configuration for hook ${hook.typeName}`);
@@ -123,7 +129,7 @@ export class HooksManager {
             );
             detailed.push(...resolved);
         }
-        return { hooks: detailed, nextToken: listed.nextToken };
+        return detailed;
     }
 
     public async listAllHooksDetailed(): Promise<DetailedHook[]> {
@@ -142,19 +148,25 @@ export class HooksManager {
     }
 
     private async drainAllHooksDetailed(): Promise<DetailedHook[]> {
-        const accumulated = new Map<string, DetailedHook>();
-        let result = await this.listHooksDetailed();
-        for (const hook of result.hooks) {
-            accumulated.set(hook.typeName, hook);
-        }
+        const summaries = await this.hookCache.getHookList(() => this.drainAllHookSummaries());
+        return await this.withConfigurations(summaries);
+    }
+
+    // Pages ListTypes on its own token so a full drain does not move the tree's loadMore cursor.
+    private async drainAllHookSummaries(): Promise<HookSummary[]> {
+        const accumulated = new Map<string, HookSummary>();
+        let token: string | undefined;
         let previousToken: string | undefined;
-        while (result.nextToken !== undefined && result.nextToken !== previousToken) {
-            previousToken = result.nextToken;
-            result = await this.listHooksDetailed(true);
-            for (const hook of result.hooks) {
-                accumulated.set(hook.typeName, hook);
+        do {
+            previousToken = token;
+            const response = await this.cfnService.listHooks(token);
+            for (const hook of response.hooks) {
+                if (hook.TypeName && !accumulated.has(hook.TypeName)) {
+                    accumulated.set(hook.TypeName, this.mapTypeSummaryToHookSummary(hook));
+                }
             }
-        }
+            token = response.nextToken;
+        } while (token !== undefined && token !== previousToken);
         return [...accumulated.values()];
     }
 
@@ -247,6 +259,36 @@ export class HooksManager {
             }
         }
         return result;
+    }
+
+    /** Drop one hook's cached configuration after a write to it, leaving other hooks cached. */
+    public invalidateHookConfiguration(typeName: string): void {
+        this.hookCache.invalidateConfiguration(typeName);
+    }
+
+    /**
+     * Drop what activating, creating or deactivating a hook makes stale. Without a type name
+     * (deactivate by ARN for a hook never listed) every cached configuration is dropped.
+     */
+    public invalidateHookMembership(params: { typeName?: string; arn?: string }): void {
+        const typeName =
+            params.typeName ??
+            (params.arn
+                ? (this.hookDetailsCache.get(params.arn)?.typeName ??
+                  [...this.hooksCache.values()].find((hook) => hook.typeArn === params.arn)?.typeName)
+                : undefined);
+        const arn = params.arn ?? (typeName ? this.hookDetailsCache.get(typeName)?.arn : undefined);
+        for (const key of [typeName, arn]) {
+            if (key) {
+                this.hookDetailsCache.delete(key);
+            }
+        }
+        this.hookCache.invalidateHookList();
+        if (typeName) {
+            this.hookCache.invalidateConfiguration(typeName);
+        } else {
+            this.hookCache.invalidateAllConfigurations();
+        }
     }
 
     public clearCache(): void {

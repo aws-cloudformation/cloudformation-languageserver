@@ -42,6 +42,7 @@ describe('HooksHandler', () => {
         listHooks: ReturnType<typeof vi.fn>;
         describeHook: ReturnType<typeof vi.fn>;
         clearCache: ReturnType<typeof vi.fn>;
+        invalidateHookConfiguration: ReturnType<typeof vi.fn>;
         runExclusiveForType: <T>(typeName: string, task: () => Promise<T>) => Promise<T>;
     };
     let mockCfnService: {
@@ -57,6 +58,7 @@ describe('HooksHandler', () => {
             listHooks: vi.fn(),
             describeHook: vi.fn(),
             clearCache: vi.fn(),
+            invalidateHookConfiguration: vi.fn(),
             runExclusiveForType: (_typeName, task) => task(),
         };
         mockCfnService = {
@@ -84,6 +86,7 @@ describe('HooksHandler', () => {
             expect(result.hooks).toHaveLength(1);
             expect(result.hooks[0].typeName).toBe('Private::Guard::S3Check');
             expect(mockHooksManager.listHooks).toHaveBeenCalledWith(false);
+            expect(mockHooksManager.clearCache).toHaveBeenCalledOnce();
         });
 
         it('should pass loadMore to HooksManager', async () => {
@@ -93,6 +96,7 @@ describe('HooksHandler', () => {
             await handler({ loadMore: true }, CancellationToken.None);
 
             expect(mockHooksManager.listHooks).toHaveBeenCalledWith(true);
+            expect(mockHooksManager.clearCache).not.toHaveBeenCalled();
         });
     });
 
@@ -213,7 +217,8 @@ describe('HooksHandler', () => {
             expect(sentConfig.CloudFormationConfiguration.HookConfiguration.Properties.RuleLocation).toBe(
                 's3://bucket/rules.guard',
             );
-            expect(mockHooksManager.clearCache).toHaveBeenCalled();
+            expect(mockHooksManager.invalidateHookConfiguration).toHaveBeenCalledWith('Private::Guard::S3Check');
+            expect(mockHooksManager.clearCache).not.toHaveBeenCalled();
         });
     });
 });
@@ -477,10 +482,10 @@ describe('listProactiveControlsHandler', () => {
 });
 
 describe('activateHookHandler', () => {
-    it('activates the hook, maps the arn, and clears the cache', async () => {
+    it('activates the hook, maps the arn, and invalidates that hook', async () => {
         const activateHook = vi.fn().mockResolvedValue({ Arn: 'arn:aws:cloudformation:us-east-1:123:type/hook/x' });
-        const clearCache = vi.fn();
-        const components = { cfnService: { activateHook }, hooksManager: { clearCache } } as any;
+        const invalidateHookMembership = vi.fn();
+        const components = { cfnService: { activateHook }, hooksManager: { invalidateHookMembership } } as any;
 
         const handler = activateHookHandler(components);
         const result = (await handler(
@@ -493,27 +498,27 @@ describe('activateHookHandler', () => {
             typeName: 'Private::Guard::S3Check',
             executionRoleArn: 'arn:aws:iam::123:role/r',
         });
-        expect(clearCache).toHaveBeenCalled();
+        expect(invalidateHookMembership).toHaveBeenCalledWith({ typeName: 'Private::Guard::S3Check' });
     });
 
-    it('surfaces a CfnService failure via handleLspError without clearing the cache', async () => {
-        const clearCache = vi.fn();
+    it('surfaces a CfnService failure via handleLspError without invalidating the cache', async () => {
+        const invalidateHookMembership = vi.fn();
         const components = {
             cfnService: { activateHook: vi.fn().mockRejectedValue(new Error('boom')) },
-            hooksManager: { clearCache },
+            hooksManager: { invalidateHookMembership },
         } as any;
 
         const handler = activateHookHandler(components);
         await expect(handler({ typeName: 'Private::Guard::S3Check' }, CancellationToken.None)).rejects.toThrow();
-        expect(clearCache).not.toHaveBeenCalled();
+        expect(invalidateHookMembership).not.toHaveBeenCalled();
     });
 });
 
 describe('deactivateHookHandler', () => {
-    it('deactivates the hook and clears the cache', async () => {
+    it('deactivates the hook and invalidates that hook', async () => {
         const deactivateHook = vi.fn().mockResolvedValue({});
-        const clearCache = vi.fn();
-        const components = { cfnService: { deactivateHook }, hooksManager: { clearCache } } as any;
+        const invalidateHookMembership = vi.fn();
+        const components = { cfnService: { deactivateHook }, hooksManager: { invalidateHookMembership } } as any;
 
         const handler = deactivateHookHandler(components);
         const result = (await handler(
@@ -523,18 +528,18 @@ describe('deactivateHookHandler', () => {
 
         expect(result).toEqual({});
         expect(deactivateHook).toHaveBeenCalledWith({ typeName: 'Private::Guard::S3Check' });
-        expect(clearCache).toHaveBeenCalled();
+        expect(invalidateHookMembership).toHaveBeenCalledWith({ typeName: 'Private::Guard::S3Check' });
     });
 
-    it('surfaces a CfnService failure via handleLspError without clearing the cache', async () => {
-        const clearCache = vi.fn();
+    it('surfaces a CfnService failure via handleLspError without invalidating the cache', async () => {
+        const invalidateHookMembership = vi.fn();
         const components = {
             cfnService: { deactivateHook: vi.fn().mockRejectedValue(new Error('boom')) },
-            hooksManager: { clearCache },
+            hooksManager: { invalidateHookMembership },
         } as any;
 
         const handler = deactivateHookHandler(components);
         await expect(handler({ typeName: 'Private::Guard::S3Check' }, CancellationToken.None)).rejects.toThrow();
-        expect(clearCache).not.toHaveBeenCalled();
+        expect(invalidateHookMembership).not.toHaveBeenCalled();
     });
 });
