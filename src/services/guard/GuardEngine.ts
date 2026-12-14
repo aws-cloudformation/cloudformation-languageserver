@@ -1,5 +1,6 @@
 import { OutputFormatType, ShowSummaryType, ValidateBuilder } from '@aws/cloudformation-guard/guard';
 import { DiagnosticSeverity } from 'vscode-languageserver';
+import { z } from 'zod';
 import { LoggerFactory } from '../../telemetry/LoggerFactory';
 import { extractErrorMessage } from '../../utils/errors/ErrorUtils';
 
@@ -47,6 +48,19 @@ const MESSAGE_LOCATION_PATTERN = /(\/[^\s[\]]*)\[L:(\d+),C:(\d+)\]/;
  * `startLine: 1, startColumn: 1` as a placeholder (its 0,0 default clamped to a minimum of 1).
  */
 const SARIF_UNKNOWN_REGION_VALUE = 1;
+
+const EMPTY_TEMPLATE = '{"Resources":{}}';
+
+const UNPARSED_RULE_ERROR =
+    'cfn-guard evaluated no rules from this file. Check the syntax of each clause, and make sure the file defines at least one rule.';
+
+const EvaluationReportSchema = z.array(
+    z.object({
+        not_compliant: z.array(z.unknown()),
+        not_applicable: z.array(z.unknown()),
+        compliant: z.array(z.unknown()),
+    }),
+);
 
 /**
  * Represents a Guard rule for policy validation
@@ -125,6 +139,9 @@ export class GuardEngine {
 
         try {
             const violations = this.validateTemplate(params.data, [rule], severity);
+            if (violations.length === 0 && this.countEvaluatedRules(params.ruleContent) === 0) {
+                return { valid: false, parseErrors: [UNPARSED_RULE_ERROR], violations: [] };
+            }
             return { valid: true, parseErrors: [], violations };
         } catch (error) {
             this.log.warn(error, `Guard rule evaluation failed for ${name}`);
@@ -136,8 +153,23 @@ export class GuardEngine {
         ruleContent: string,
         sampleData?: string,
     ): { valid: boolean; parseErrors: string[]; violations: GuardViolation[] } {
-        const data = sampleData && sampleData.trim().length > 0 ? sampleData : '{"Resources":{}}';
+        const data = sampleData && sampleData.trim().length > 0 ? sampleData : EMPTY_TEMPLATE;
         return this.evaluateRule({ ruleContent, data, severity: DiagnosticSeverity.Error, name: 'candidate-rule' });
+    }
+
+    private countEvaluatedRules(ruleContent: string): number {
+        const output = new ValidateBuilder()
+            .payload(true)
+            .structured(true)
+            .showSummary([ShowSummaryType.None])
+            .outputFormat(OutputFormatType.JSON)
+            .tryBuildAndExecute(JSON.stringify({ rules: [ruleContent], data: [EMPTY_TEMPLATE] })) as string;
+
+        return EvaluationReportSchema.parse(JSON.parse(output)).reduce(
+            (count, report) =>
+                count + report.not_compliant.length + report.not_applicable.length + report.compliant.length,
+            0,
+        );
     }
 
     private findSyntaxError(ruleContent: string): string | undefined {

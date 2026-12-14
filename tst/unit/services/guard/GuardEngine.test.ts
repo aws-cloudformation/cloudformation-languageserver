@@ -509,7 +509,7 @@ Resources:
 
         it('does not let an unterminated quote swallow following lines', () => {
             const result = guardEngine.validateRule("rule R when Resources !empty {\n  Resources.Name == 'a\n}");
-            expect(result.valid).toBe(true);
+            expect(result.parseErrors.join(' ')).not.toMatch(/Mismatched|Unclosed/);
         });
 
         it('ignores brackets inside strings', () => {
@@ -546,8 +546,7 @@ Resources:
 
         it('resets an unterminated regex literal at a newline', () => {
             const result = guardEngine.validateRule('rule R when Resources !empty {\n  Resources.Arn == /arn:aws\n}');
-            expect(result.valid).toBe(true);
-            expect(result.parseErrors).toHaveLength(0);
+            expect(result.parseErrors.join(' ')).not.toMatch(/Mismatched|Unclosed/);
         });
 
         it('reports the unclosed brace when a regex runs to the end of input', () => {
@@ -566,7 +565,7 @@ Resources:
 
         it('does not let a trailing backslash in a string swallow the terminating newline', () => {
             const result = guardEngine.validateRule("rule R when Resources !empty {\n  Resources.Name == 'a\\\n}");
-            expect(result.valid).toBe(true);
+            expect(result.parseErrors.join(' ')).not.toMatch(/Mismatched|Unclosed/);
         });
     });
 
@@ -640,6 +639,75 @@ Resources:
 
             expect(result.valid).toBe(false);
             expect(result.parseErrors).toEqual(['Guard validation failed: engine crashed']);
+        });
+
+        const unparsedRuleError =
+            'cfn-guard evaluated no rules from this file. Check the syntax of each clause, and make sure the file defines at least one rule.';
+
+        it.each([
+            [
+                'a trailing operator token',
+                "let b = Resources.*[ Type == 'AWS::S3::Bucket' ]\nrule r when %b !empty {\n    %b.Properties.BucketEncryption exists --\n}",
+            ],
+            [
+                'an unknown comparison operator',
+                "let b = Resources.*[ Type == 'AWS::S3::Bucket' ]\nrule r when %b !empty { %b.Properties.X === 'a' }",
+            ],
+            ['text that is not Guard', 'hello world this is not guard'],
+            [
+                'a malformed rule after a valid one',
+                "rule a { Resources.*.Type == 'x' }\nrule b { Resources.*.Type === 'y' }",
+            ],
+            ['a file with only a let statement', 'let x = Resources.*'],
+        ])('reports %s as an invalid rule', (_description, ruleContent) => {
+            const result = guardEngine.validateRule(ruleContent);
+
+            expect(result.valid).toBe(false);
+            expect(result.parseErrors).toEqual([unparsedRuleError]);
+            expect(result.violations).toHaveLength(0);
+        });
+
+        it('reports an unparsable rule as invalid when sample data is supplied', () => {
+            const sample = ['Resources:', '  B:', '    Type: AWS::S3::Bucket'].join('\n');
+
+            const result = guardEngine.validateRule('hello world this is not guard', sample);
+
+            expect(result.valid).toBe(false);
+            expect(result.parseErrors).toEqual([unparsedRuleError]);
+        });
+
+        it.each([
+            ['a rule whose condition does not apply', "rule a when Resources.Nope exists { Resources.*.Type == 'x' }"],
+            ['a clause outside a named rule', "Resources.*.Type == 'AWS::S3::Bucket'"],
+        ])('accepts %s', (_description, ruleContent) => {
+            const result = guardEngine.validateRule(ruleContent);
+
+            expect(result.valid).toBe(true);
+            expect(result.parseErrors).toHaveLength(0);
+        });
+
+        it('applies the parse check to evaluateRule', () => {
+            const result = guardEngine.evaluateRule({
+                ruleContent: 'hello world this is not guard',
+                data: '{"Resources":{}}',
+                name: 'Private::Guard::Example',
+            });
+
+            expect(result).toEqual({ valid: false, parseErrors: [unparsedRuleError], violations: [] });
+        });
+
+        it('skips the parse check when the rule produced violations', () => {
+            const countSpy = vi.spyOn(
+                guardEngine as unknown as { countEvaluatedRules: (ruleContent: string) => number },
+                'countEvaluatedRules',
+            );
+            const sample = ['Resources:', '  B:', '    Type: AWS::S3::Bucket'].join('\n');
+
+            const result = guardEngine.validateRule(encryptionRule, sample);
+
+            expect(result.valid).toBe(true);
+            expect(result.violations.length).toBeGreaterThan(0);
+            expect(countSpy).not.toHaveBeenCalled();
         });
     });
 });
