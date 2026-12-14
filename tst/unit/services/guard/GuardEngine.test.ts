@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import { ALL_RULES } from '../../../../src/services/guard/GeneratedGuardRules';
 import { GuardEngine, GuardRule, GuardViolation } from '../../../../src/services/guard/GuardEngine';
@@ -438,7 +438,7 @@ Resources:
         it('rejects a rule with an unclosed brace', () => {
             const result = guardEngine.validateRule('rule R when Resources !empty {\n  Resources.Foo exists');
             expect(result.valid).toBe(false);
-            expect(result.parseErrors[0]).toMatch(/Unclosed/i);
+            expect(result.parseErrors[0]).toBe("Unclosed '{'. A block is missing its closing bracket.");
         });
 
         it('rejects an empty rule', () => {
@@ -622,6 +622,24 @@ Resources:
 
             expect(result.valid).toBe(true);
             expect(result.violations).toHaveLength(0);
+        });
+
+        it('reports an unresolved variable as an invalid rule', () => {
+            const result = guardEngine.validateRule('rule r when %nope !empty {\n    %nope.Properties.X exists\n}');
+
+            expect(result.valid).toBe(false);
+            expect(result.parseErrors).toEqual(["Could not resolve variable 'nope'."]);
+        });
+
+        it('keeps the validator failure prefix for other engine errors', () => {
+            vi.spyOn(guardEngine, 'validateTemplate').mockImplementationOnce(() => {
+                throw new Error('Guard validation failed: engine crashed', { cause: new Error('engine crashed') });
+            });
+
+            const result = guardEngine.validateRule(encryptionRule);
+
+            expect(result.valid).toBe(false);
+            expect(result.parseErrors).toEqual(['Guard validation failed: engine crashed']);
         });
     });
 });

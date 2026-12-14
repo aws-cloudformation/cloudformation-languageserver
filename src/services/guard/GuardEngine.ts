@@ -97,7 +97,7 @@ export class GuardEngine {
 
             return this.convertSarifToViolations(result, rules, severity);
         } catch (error) {
-            throw new Error(`Guard validation failed: ${extractErrorMessage(error)}`);
+            throw new Error(`Guard validation failed: ${extractErrorMessage(error)}`, { cause: error });
         }
     }
 
@@ -128,7 +128,7 @@ export class GuardEngine {
             return { valid: true, parseErrors: [], violations };
         } catch (error) {
             this.log.warn(error, `Guard rule evaluation failed for ${name}`);
-            return { valid: false, parseErrors: [extractErrorMessage(error)], violations: [] };
+            return { valid: false, parseErrors: [describeRuleError(error)], violations: [] };
         }
     }
 
@@ -235,7 +235,7 @@ export class GuardEngine {
             return 'The Guard rule is empty. Define at least one `rule <name> { ... }` block.';
         }
         if (stack.length > 0) {
-            return `Unclosed '${stack[stack.length - 1]}' in the Guard rule — a block is missing its closing bracket.`;
+            return `Unclosed '${stack[stack.length - 1]}'. A block is missing its closing bracket.`;
         }
         return undefined;
     }
@@ -367,4 +367,10 @@ function findRangeLiteralEnd(ruleContent: string, index: number): number {
         }
     }
     return -1;
+}
+
+function describeRuleError(error: unknown): string {
+    const cause = error instanceof Error && error.cause !== undefined ? error.cause : error;
+    const unresolved = /Could not resolve variable by name (\S+) across scopes/.exec(extractErrorMessage(cause));
+    return unresolved ? `Could not resolve variable '${unresolved[1]}'.` : extractErrorMessage(error);
 }

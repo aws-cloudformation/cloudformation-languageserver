@@ -154,7 +154,7 @@ describe('previewGuardHooks', () => {
                 fetchRuleContent: () => Promise.resolve('rule R { unbalanced'),
                 evaluateRule: () => ({
                     valid: false,
-                    parseErrors: ["Unclosed '{' in the Guard rule"],
+                    parseErrors: ["Unclosed '{'. A block is missing its closing bracket."],
                     violations: [],
                 }),
             },
