@@ -2,7 +2,10 @@
 
 This guide covers installing and configuring the CloudFormation Language Server for standalone editors.
 
-> For [JetBrains](https://plugins.jetbrains.com/plugin/11349-aws-toolkit) and [Visual Studio Code](https://marketplace.visualstudio.com/items?itemName=AmazonWebServices.aws-toolkit-vscode), the language server is bundled with the ***AWS Toolkit*** extension.
+> Choose the integration based on the features you need:
+>
+> - **AWS CloudFormation extension for Visual Studio Code:** Provides local template authoring features such as completion, validation, navigation, and quick fixes. It does not require AWS credentials. Install it from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=AmazonWebServices.aws-iac-vscode) or [Open VSX](https://open-vsx.org/extension/amazonwebservices/aws-iac-vscode).
+> - **AWS Toolkit for Visual Studio Code or JetBrains IDEs:** Includes the same local authoring features and adds AWS-connected workflows such as browsing stacks and resources, service-side validation, deployment, change set comparison, and stack event monitoring. These connected workflows require AWS credentials. Install it for [Visual Studio Code](https://marketplace.visualstudio.com/items?itemName=AmazonWebServices.aws-toolkit-vscode) or [JetBrains IDEs](https://plugins.jetbrains.com/plugin/11349-aws-toolkit).
 
 ## Prerequisites
 
