@@ -377,6 +377,8 @@ export type GuardHookPreviewViolation = {
     message: string;
     line: number;
     column: number;
+    endLine?: number;
+    endColumn?: number;
 };
 
 export type GuardHookPreviewEntry = {

@@ -254,4 +254,50 @@ describe('previewGuardHooks', () => {
         expect(violations[0].line).toBeGreaterThan(1);
         expect(violations[0].line).toBeLessThanOrEqual(template.split('\n').length);
     });
+
+    describe('violation location', () => {
+        const versioningRule = [
+            "let buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]",
+            'rule s3_versioning when %buckets !empty {',
+            "    %buckets.Properties.VersioningConfiguration.Status == 'Enabled'",
+            '}',
+        ].join('\n');
+
+        async function previewTemplate(template: string) {
+            const engine = new GuardEngine();
+            const result = await previewGuardHooks(
+                {
+                    listHooksDetailed: () => Promise.resolve([hook()]),
+                    fetchRuleContent: () => Promise.resolve(versioningRule),
+                    evaluateRule: (params) => engine.evaluateRule(params),
+                },
+                template,
+            );
+            return result.hooks[0].violations;
+        }
+
+        it('anchors a YAML violation on the resource key', async () => {
+            const violations = await previewTemplate('Resources:\n  Bucket:\n    Type: AWS::S3::Bucket\n');
+
+            expect(violations).toHaveLength(1);
+            expect(violations[0]).toMatchObject({ line: 1, column: 2, endLine: 1, endColumn: 8 });
+        });
+
+        it('anchors a JSON violation on the resource key, not the brace before it', async () => {
+            const template = [
+                '{',
+                '  "Resources": {',
+                '    "Bucket": {',
+                '      "Type": "AWS::S3::Bucket"',
+                '    }',
+                '  }',
+                '}',
+            ].join('\n');
+
+            const violations = await previewTemplate(template);
+
+            expect(violations).toHaveLength(1);
+            expect(violations[0]).toMatchObject({ line: 2, column: 4, endLine: 2, endColumn: 12 });
+        });
+    });
 });
