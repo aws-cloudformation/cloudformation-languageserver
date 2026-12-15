@@ -139,7 +139,7 @@ export class GuardEngine {
 
         try {
             const violations = this.validateTemplate(params.data, [rule], severity);
-            if (violations.length === 0 && this.countEvaluatedRules(params.ruleContent) === 0) {
+            if (violations.length === 0 && this.countEvaluatedRules(params.ruleContent, name) === 0) {
                 return { valid: false, parseErrors: [UNPARSED_RULE_ERROR], violations: [] };
             }
             return { valid: true, parseErrors: [], violations };
@@ -157,19 +157,24 @@ export class GuardEngine {
         return this.evaluateRule({ ruleContent, data, severity: DiagnosticSeverity.Error, name: 'candidate-rule' });
     }
 
-    private countEvaluatedRules(ruleContent: string): number {
-        const output = new ValidateBuilder()
-            .payload(true)
-            .structured(true)
-            .showSummary([ShowSummaryType.None])
-            .outputFormat(OutputFormatType.JSON)
-            .tryBuildAndExecute(JSON.stringify({ rules: [ruleContent], data: [EMPTY_TEMPLATE] })) as string;
+    private countEvaluatedRules(ruleContent: string, name: string): number | undefined {
+        try {
+            const output = new ValidateBuilder()
+                .payload(true)
+                .structured(true)
+                .showSummary([ShowSummaryType.None])
+                .outputFormat(OutputFormatType.JSON)
+                .tryBuildAndExecute(JSON.stringify({ rules: [ruleContent], data: [EMPTY_TEMPLATE] })) as string;
 
-        return EvaluationReportSchema.parse(JSON.parse(output)).reduce(
-            (count, report) =>
-                count + report.not_compliant.length + report.not_applicable.length + report.compliant.length,
-            0,
-        );
+            return EvaluationReportSchema.parse(JSON.parse(output)).reduce(
+                (count, report) =>
+                    count + report.not_compliant.length + report.not_applicable.length + report.compliant.length,
+                0,
+            );
+        } catch (error) {
+            this.log.warn(error, `Could not count the rules cfn-guard evaluated for ${name}`);
+            return undefined;
+        }
     }
 
     private findSyntaxError(ruleContent: string): string | undefined {

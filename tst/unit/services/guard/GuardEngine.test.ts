@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as guard from '@aws/cloudformation-guard/guard';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import { ALL_RULES } from '../../../../src/services/guard/GeneratedGuardRules';
 import { GuardEngine, GuardRule, GuardViolation } from '../../../../src/services/guard/GuardEngine';
@@ -708,6 +709,16 @@ Resources:
             expect(result.valid).toBe(true);
             expect(result.violations.length).toBeGreaterThan(0);
             expect(countSpy).not.toHaveBeenCalled();
+        });
+
+        it('accepts the rule when the evaluated-rule count cannot be read', () => {
+            vi.spyOn(guard.ValidateBuilder.prototype, 'tryBuildAndExecute')
+                .mockReturnValueOnce('{"runs":[{"results":[]}]}')
+                .mockReturnValueOnce('{"unexpected":true}');
+
+            const result = guardEngine.validateRule("rule a when Resources.Nope exists { Resources.*.Type == 'x' }");
+
+            expect(result).toEqual({ valid: true, parseErrors: [], violations: [] });
         });
     });
 });
