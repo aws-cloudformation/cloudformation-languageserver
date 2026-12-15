@@ -643,7 +643,7 @@ Resources:
         });
 
         const unparsedRuleError =
-            'cfn-guard evaluated no rules from this file. Check the syntax of each clause, and make sure the file defines at least one rule.';
+            'cfn-guard evaluated no rules from this file. Check that it defines at least one top-level `rule <name> { ... }` block and that each clause is valid Guard syntax.';
 
         it.each([
             [
