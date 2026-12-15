@@ -4,6 +4,9 @@ import { DiagnosticSeverity } from 'vscode-languageserver';
 import { ALL_RULES } from '../../../../src/services/guard/GeneratedGuardRules';
 import { GuardEngine, GuardRule, GuardViolation } from '../../../../src/services/guard/GuardEngine';
 
+const unparsedRuleError =
+    'cfn-guard evaluated no rules from this file. Check that it defines at least one top-level `rule <name> { ... }` block and that each clause is valid Guard syntax.';
+
 describe('GuardEngine', () => {
     let guardEngine: GuardEngine;
 
@@ -510,7 +513,7 @@ Resources:
 
         it('does not let an unterminated quote swallow following lines', () => {
             const result = guardEngine.validateRule("rule R when Resources !empty {\n  Resources.Name == 'a\n}");
-            expect(result.parseErrors.join(' ')).not.toMatch(/Mismatched|Unclosed/);
+            expect(result).toEqual({ valid: false, parseErrors: [unparsedRuleError], violations: [] });
         });
 
         it('ignores brackets inside strings', () => {
@@ -547,7 +550,7 @@ Resources:
 
         it('resets an unterminated regex literal at a newline', () => {
             const result = guardEngine.validateRule('rule R when Resources !empty {\n  Resources.Arn == /arn:aws\n}');
-            expect(result.parseErrors.join(' ')).not.toMatch(/Mismatched|Unclosed/);
+            expect(result).toEqual({ valid: false, parseErrors: [unparsedRuleError], violations: [] });
         });
 
         it('reports the unclosed brace when a regex runs to the end of input', () => {
@@ -566,7 +569,7 @@ Resources:
 
         it('does not let a trailing backslash in a string swallow the terminating newline', () => {
             const result = guardEngine.validateRule("rule R when Resources !empty {\n  Resources.Name == 'a\\\n}");
-            expect(result.parseErrors.join(' ')).not.toMatch(/Mismatched|Unclosed/);
+            expect(result).toEqual({ valid: false, parseErrors: [unparsedRuleError], violations: [] });
         });
     });
 
@@ -641,9 +644,6 @@ Resources:
             expect(result.valid).toBe(false);
             expect(result.parseErrors).toEqual(['Guard validation failed: engine crashed']);
         });
-
-        const unparsedRuleError =
-            'cfn-guard evaluated no rules from this file. Check that it defines at least one top-level `rule <name> { ... }` block and that each clause is valid Guard syntax.';
 
         it.each([
             [
