@@ -732,8 +732,10 @@ Resources:
             guardEngine.validateRule('hello world this is not guard');
             guardEngine.validateRule('hello world this is not guard');
 
-            expect(execute).toHaveBeenCalledTimes(6);
+            const calls = execute.mock.calls.length;
             execute.mockRestore();
+
+            expect(calls).toBe(6);
         });
     });
 });
