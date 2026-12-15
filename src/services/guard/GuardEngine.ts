@@ -53,7 +53,7 @@ const SARIF_UNKNOWN_REGION_VALUE = 1;
 const EMPTY_TEMPLATE = '{"Resources":{}}';
 
 const UNPARSED_RULE_ERROR =
-    'cfn-guard evaluated no rules from this file. Check that it defines at least one top-level `rule <name> { ... }` block and that each clause is valid Guard syntax.';
+    'cfn-guard evaluated no rules from this file. Check that it contains at least one clause or rule block, and that each clause is valid Guard syntax.';
 
 const EvaluationReportSchema = z.array(
     z.object({

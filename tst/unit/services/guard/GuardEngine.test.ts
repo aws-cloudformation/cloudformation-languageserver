@@ -5,7 +5,7 @@ import { ALL_RULES } from '../../../../src/services/guard/GeneratedGuardRules';
 import { GuardEngine, GuardRule, GuardViolation } from '../../../../src/services/guard/GuardEngine';
 
 const unparsedRuleError =
-    'cfn-guard evaluated no rules from this file. Check that it defines at least one top-level `rule <name> { ... }` block and that each clause is valid Guard syntax.';
+    'cfn-guard evaluated no rules from this file. Check that it contains at least one clause or rule block, and that each clause is valid Guard syntax.';
 
 describe('GuardEngine', () => {
     let guardEngine: GuardEngine;
