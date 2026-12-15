@@ -1,4 +1,5 @@
 import { OutputFormatType, ShowSummaryType, ValidateBuilder } from '@aws/cloudformation-guard/guard';
+import { LRUCache } from 'lru-cache';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import { z } from 'zod';
 import { LoggerFactory } from '../../telemetry/LoggerFactory';
@@ -86,6 +87,7 @@ export type RuleEvaluation = {
  */
 export class GuardEngine {
     private readonly log = LoggerFactory.getLogger(GuardEngine);
+    private readonly evaluatedRuleCounts = new LRUCache<string, number>({ max: 100 });
 
     /**
      * Validate CloudFormation template using Guard rules
@@ -158,6 +160,10 @@ export class GuardEngine {
     }
 
     private countEvaluatedRules(ruleContent: string, name: string): number | undefined {
+        const cached = this.evaluatedRuleCounts.get(ruleContent);
+        if (cached !== undefined) {
+            return cached;
+        }
         try {
             const output = new ValidateBuilder()
                 .payload(true)
@@ -166,11 +172,13 @@ export class GuardEngine {
                 .outputFormat(OutputFormatType.JSON)
                 .tryBuildAndExecute(JSON.stringify({ rules: [ruleContent], data: [EMPTY_TEMPLATE] })) as string;
 
-            return EvaluationReportSchema.parse(JSON.parse(output)).reduce(
-                (count, report) =>
-                    count + report.not_compliant.length + report.not_applicable.length + report.compliant.length,
+            const count = EvaluationReportSchema.parse(JSON.parse(output)).reduce(
+                (total, report) =>
+                    total + report.not_compliant.length + report.not_applicable.length + report.compliant.length,
                 0,
             );
+            this.evaluatedRuleCounts.set(ruleContent, count);
+            return count;
         } catch (error) {
             this.log.warn(error, `Could not count the rules cfn-guard evaluated for ${name}`);
             return undefined;

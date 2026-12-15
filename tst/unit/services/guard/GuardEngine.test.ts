@@ -712,13 +712,28 @@ Resources:
         });
 
         it('accepts the rule when the evaluated-rule count cannot be read', () => {
-            vi.spyOn(guard.ValidateBuilder.prototype, 'tryBuildAndExecute')
+            const execute = vi
+                .spyOn(guard.ValidateBuilder.prototype, 'tryBuildAndExecute')
                 .mockReturnValueOnce('{"runs":[{"results":[]}]}')
                 .mockReturnValueOnce('{"unexpected":true}');
 
             const result = guardEngine.validateRule("rule a when Resources.Nope exists { Resources.*.Type == 'x' }");
+            execute.mockRestore();
 
             expect(result).toEqual({ valid: true, parseErrors: [], violations: [] });
+        });
+
+        it('counts the rules in a rule file once', () => {
+            const execute = vi.spyOn(guard.ValidateBuilder.prototype, 'tryBuildAndExecute');
+            const ruleContent = "rule a when Resources.Nope exists { Resources.*.Type == 'x' }";
+
+            guardEngine.validateRule(ruleContent);
+            guardEngine.validateRule(ruleContent);
+            guardEngine.validateRule('hello world this is not guard');
+            guardEngine.validateRule('hello world this is not guard');
+
+            expect(execute).toHaveBeenCalledTimes(6);
+            execute.mockRestore();
         });
     });
 });
