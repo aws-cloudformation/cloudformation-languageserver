@@ -152,7 +152,6 @@ export class HooksManager {
         return await this.withConfigurations(summaries);
     }
 
-    // Pages ListTypes on its own token so a full drain does not move the tree's loadMore cursor.
     private async drainAllHookSummaries(): Promise<HookSummary[]> {
         const accumulated = new Map<string, HookSummary>();
         let token: string | undefined;
@@ -261,15 +260,10 @@ export class HooksManager {
         return result;
     }
 
-    /** Drop one hook's cached configuration after a write to it, leaving other hooks cached. */
     public invalidateHookConfiguration(typeName: string): void {
         this.hookCache.invalidateConfiguration(typeName);
     }
 
-    /**
-     * Drop what activating, creating or deactivating a hook makes stale. Without a type name
-     * (deactivate by ARN for a hook never listed) every cached configuration is dropped.
-     */
     public invalidateHookMembership(params: { typeName?: string; arn?: string }): void {
         const typeName =
             params.typeName ??

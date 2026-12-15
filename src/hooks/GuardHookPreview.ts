@@ -135,7 +135,6 @@ function toPreviewViolation(violation: GuardViolation, keyRange: Range | undefin
     };
 }
 
-// cfn-guard reports where the violating value starts; diagnostics read better on the key that names it.
 function violationLocator(templateContent: string): (violation: GuardViolation) => Range | undefined {
     let parsed: { tree?: SyntaxTree } | undefined;
     return (violation) => {

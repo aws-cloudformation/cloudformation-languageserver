@@ -120,8 +120,6 @@ export function listHooksHandler(components: HooksComponents): RequestHandler<Li
         try {
             const parsed = parseWithPrettyError(parseListHooksParams, params);
             if (!parsed.loadMore) {
-                // A first-page listing is the tree loading or the user pressing Refresh, so changes made
-                // outside the IDE should show without waiting for the cache to expire.
                 components.hooksManager.clearCache();
             }
             return await components.hooksManager.listHooks(parsed.loadMore);

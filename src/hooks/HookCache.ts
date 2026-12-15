@@ -17,9 +17,6 @@ type LoaderContext<V> = {
 
 type Cache<V extends NonNullable<unknown>> = LRUCache<string, V, LoaderContext<V>>;
 
-// ignoreFetchAbort lets a caller keep the value of a fetch that was in flight when its key was
-// deleted, while lru-cache still drops that value instead of writing it back. Invalidating after
-// a write therefore cannot be undone by a read that started before the write.
 function createCache<V extends NonNullable<unknown>>(ttlMs: number, maxEntries: number, now: () => number): Cache<V> {
     return new LRUCache<string, V, LoaderContext<V>>({
         max: Math.max(1, maxEntries),

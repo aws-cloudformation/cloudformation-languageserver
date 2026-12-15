@@ -3,8 +3,6 @@ import { NotificationHandler } from 'vscode-languageserver-protocol';
 import { UpdateCredentialsParams, UpdateCredentialsResult } from '../auth/AwsLspAuthTypes';
 import { ServerComponents } from '../server/ServerComponents';
 
-// Hook caches are keyed by type name only, so a profile or region change must not serve the
-// previous account's hook configurations.
 export function iamCredentialsUpdateHandler(
     components: ServerComponents,
 ): RequestHandler<UpdateCredentialsParams, UpdateCredentialsResult, void> {
