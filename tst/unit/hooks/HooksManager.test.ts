@@ -665,8 +665,8 @@ describe('HooksManager', () => {
             gate.resolve();
             const [firstHooks, secondHooks] = await Promise.all([first, second]);
 
-            expect(firstHooks).toBe(secondHooks);
             expect(firstHooks.map((h) => h.typeName)).toEqual(['Hook1', 'Hook2']);
+            expect(secondHooks.map((h) => h.typeName)).toEqual(['Hook1', 'Hook2']);
             expect(pagedMock.listHooks).toHaveBeenCalledTimes(2);
         });
 
@@ -691,6 +691,50 @@ describe('HooksManager', () => {
             const hooks = await drain;
 
             expect(hooks.map((h) => h.typeName).toSorted()).toEqual(['Hook1', 'Hook2']);
+        });
+
+        it('starts a new drain after clearCache instead of joining the one already in flight', async () => {
+            const oldAccount = deferred<{ hooks: Array<{ TypeName: string; TypeArn: string }>; nextToken?: string }>();
+            pagedMock.listHooks
+                .mockReturnValueOnce(oldAccount.promise)
+                .mockResolvedValue({ hooks: [{ TypeName: 'NewHook', TypeArn: 'arn:new' }] });
+
+            const before = pagedManager.listAllHooksDetailed();
+            pagedManager.clearCache();
+            const after = pagedManager.listAllHooksDetailed();
+            oldAccount.resolve({ hooks: [{ TypeName: 'OldHook', TypeArn: 'arn:old' }] });
+
+            const [beforeHooks, afterHooks] = await Promise.all([before, after]);
+            const cached = await pagedManager.listAllHooksDetailed();
+
+            expect(beforeHooks.map((h) => h.typeName)).toEqual(['OldHook']);
+            expect(afterHooks.map((h) => h.typeName)).toEqual(['NewHook']);
+            expect(cached.map((h) => h.typeName)).toEqual(['NewHook']);
+            expect(pagedMock.listHooks).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not reuse a configuration read that started before the hook configuration was invalidated', async () => {
+            pagedMock.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }] });
+            const blockedRead = deferred<string>();
+            pagedMock.getHookConfiguration
+                .mockReturnValueOnce(blockedRead.promise)
+                .mockResolvedValue(
+                    JSON.stringify({ CloudFormationConfiguration: { HookConfiguration: { FailureMode: 'FAIL' } } }),
+                );
+
+            const before = pagedManager.listAllHooksDetailed();
+            await vi.waitFor(() => expect(pagedMock.getHookConfiguration).toHaveBeenCalledOnce());
+            pagedManager.invalidateHookConfiguration('Hook1');
+            const after = pagedManager.listAllHooksDetailed();
+            blockedRead.resolve(
+                JSON.stringify({ CloudFormationConfiguration: { HookConfiguration: { FailureMode: 'WARN' } } }),
+            );
+
+            const [beforeHooks, afterHooks] = await Promise.all([before, after]);
+
+            expect(beforeHooks[0].failureMode).toBe('WARN');
+            expect(afterHooks[0].failureMode).toBe('FAIL');
+            expect(pagedMock.listHooks).toHaveBeenCalledOnce();
         });
 
         it('reuses the drained hook list across calls until membership changes', async () => {

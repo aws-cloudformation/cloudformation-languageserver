@@ -89,7 +89,6 @@ export class HooksManager {
     private readonly hookDetailsCache: Map<string, DescribeHookResult> = new Map();
     private readonly inFlightDescribes: Map<string, InFlightDescribe> = new Map();
     private readonly hookUpdateChains: Map<string, Promise<unknown>> = new Map();
-    private inFlightListAllDetailed?: Promise<DetailedHook[]>;
     private nextToken?: string;
     private generation = 0;
 
@@ -139,21 +138,6 @@ export class HooksManager {
     }
 
     public async listAllHooksDetailed(): Promise<DetailedHook[]> {
-        const inFlight = this.inFlightListAllDetailed;
-        if (inFlight) {
-            return await inFlight;
-        }
-
-        const pending = this.drainAllHooksDetailed();
-        this.inFlightListAllDetailed = pending;
-        try {
-            return await pending;
-        } finally {
-            this.inFlightListAllDetailed = undefined;
-        }
-    }
-
-    private async drainAllHooksDetailed(): Promise<DetailedHook[]> {
         const summaries = await this.hookCache.getHookList(() => this.drainAllHookSummaries());
         return await this.withConfigurations(summaries);
     }
