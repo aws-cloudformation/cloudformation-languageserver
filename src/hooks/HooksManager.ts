@@ -149,11 +149,7 @@ export class HooksManager {
         do {
             previousToken = token;
             const response = await this.cfnService.listHooks(token);
-            for (const hook of response.hooks) {
-                if (hook.TypeName && !accumulated.has(hook.TypeName)) {
-                    accumulated.set(hook.TypeName, this.mapTypeSummaryToHookSummary(hook));
-                }
-            }
+            this.addSummaries(accumulated, response.hooks);
             token = response.nextToken;
         } while (token !== undefined && token !== previousToken);
         return [...accumulated.values()];
@@ -194,18 +190,12 @@ export class HooksManager {
 
         if (generation !== this.generation) {
             return {
-                hooks: response.hooks
-                    .filter((hook) => hook.TypeName)
-                    .map((hook) => this.mapTypeSummaryToHookSummary(hook)),
+                hooks: [...this.addSummaries(new Map(), response.hooks).values()],
                 nextToken: response.nextToken,
             };
         }
 
-        for (const hook of response.hooks) {
-            if (hook.TypeName && !this.hooksCache.has(hook.TypeName)) {
-                this.hooksCache.set(hook.TypeName, this.mapTypeSummaryToHookSummary(hook));
-            }
-        }
+        this.addSummaries(this.hooksCache, response.hooks);
 
         this.nextToken = response.nextToken;
 
@@ -299,6 +289,15 @@ export class HooksManager {
         this.hookDetailsCache.clear();
         this.hookCache.invalidateAll();
         this.nextToken = undefined;
+    }
+
+    private addSummaries(target: Map<string, HookSummary>, hooks: TypeSummary[]): Map<string, HookSummary> {
+        for (const hook of hooks) {
+            if (hook.TypeName && !target.has(hook.TypeName)) {
+                target.set(hook.TypeName, this.mapTypeSummaryToHookSummary(hook));
+            }
+        }
+        return target;
     }
 
     private mapTypeSummaryToHookSummary(summary: TypeSummary): HookSummary {
