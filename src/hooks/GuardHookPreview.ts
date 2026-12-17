@@ -1,5 +1,5 @@
 import { SyntaxNode } from 'tree-sitter';
-import { DiagnosticSeverity, Range } from 'vscode-languageserver';
+import { DiagnosticSeverity, Position, Range } from 'vscode-languageserver';
 import { JsonSyntaxTree } from '../context/syntaxtree/JsonSyntaxTree';
 import { SyntaxTree } from '../context/syntaxtree/SyntaxTree';
 import { NodeType } from '../context/syntaxtree/utils/NodeType';
@@ -92,9 +92,11 @@ async function previewSingleHook(
             accountId: deps.accountId,
         });
 
+        const data = buildStackHookInput(templateContent, hookContext);
+        const toSource = sourcePositionMapper(templateContent, data);
         const evaluation = deps.evaluateRule({
             ruleContent,
-            data: buildStackHookInput(templateContent, hookContext),
+            data,
             severity,
             name: hook.typeName,
         });
@@ -111,7 +113,9 @@ async function previewSingleHook(
         return {
             ...base,
             valid: evaluation.violations.length === 0,
-            violations: evaluation.violations.map((violation) => toPreviewViolation(violation, locate(violation))),
+            violations: evaluation.violations.map((violation) =>
+                toPreviewViolation(violation, locate(violation) ?? toSource(violation.location)),
+            ),
         };
     } catch (error) {
         log.warn(error, `Failed to preview Guard hook ${hook.typeName} using rule ${ruleUri}`);
@@ -124,10 +128,10 @@ async function previewSingleHook(
     }
 }
 
-function toPreviewViolation(violation: GuardViolation, keyRange: Range | undefined): GuardHookPreviewViolation {
+function toPreviewViolation(violation: GuardViolation, keyRange: Range | Position): GuardHookPreviewViolation {
     const base = { ruleName: violation.ruleName, message: violation.message };
-    if (!keyRange) {
-        return { ...base, line: violation.location.line, column: violation.location.column };
+    if (!('start' in keyRange)) {
+        return { ...base, line: keyRange.line, column: keyRange.character };
     }
     return {
         ...base,
@@ -167,13 +171,40 @@ function keyRangeForPath(tree: SyntaxTree, path: string): Range | undefined {
     if (!node || !fullyResolved) {
         return undefined;
     }
-    const keyNode = enclosingPair(node, tree.type)?.childForFieldName(FieldNames.KEY);
-    if (!keyNode) {
-        return undefined;
-    }
+    const anchor = enclosingPair(node, tree.type)?.childForFieldName(FieldNames.KEY) ?? node;
     return {
-        start: { line: keyNode.startPosition.row, character: keyNode.startPosition.column },
-        end: { line: keyNode.endPosition.row, character: keyNode.endPosition.column },
+        start: { line: anchor.startPosition.row, character: anchor.startPosition.column },
+        end: { line: anchor.endPosition.row, character: anchor.endPosition.column },
+    };
+}
+
+function identity(location: GuardViolation['location']): Position {
+    return { line: location.line, character: location.column };
+}
+
+function sourcePositionMapper(
+    templateContent: string,
+    data: string,
+): (location: GuardViolation['location']) => Position {
+    const insertedLength = data.length - templateContent.length;
+    if (insertedLength <= 0) {
+        return identity;
+    }
+    let offset = 0;
+    while (offset < templateContent.length && templateContent[offset] === data[offset]) {
+        offset++;
+    }
+    if (data.slice(offset + insertedLength) !== templateContent.slice(offset)) {
+        return identity;
+    }
+    const before = templateContent.slice(0, offset);
+    const line = before.split('\n').length - 1;
+    const column = offset - (before.lastIndexOf('\n') + 1);
+    return (location) => {
+        if (location.line !== line || location.column < column) {
+            return identity(location);
+        }
+        return { line, character: Math.max(column, location.column - insertedLength) };
     };
 }
 
