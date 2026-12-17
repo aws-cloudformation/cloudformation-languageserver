@@ -90,6 +90,7 @@ export class HooksManager {
     private readonly inFlightDescribes: Map<string, InFlightDescribe> = new Map();
     private readonly hookUpdateChains: Map<string, Promise<unknown>> = new Map();
     private nextToken?: string;
+    private pagedListStarted = false;
     private generation = 0;
 
     constructor(
@@ -177,16 +178,16 @@ export class HooksManager {
     }
 
     public async listHooks(loadMore?: boolean): Promise<ListHooksResult> {
-        if (!loadMore) {
-            this.hooksCache.clear();
+        const firstPage = !loadMore || !this.pagedListStarted;
+        if (firstPage) {
+            this.resetPagedList();
             this.hookCache.invalidateHookList();
-            this.nextToken = undefined;
         } else if (!this.nextToken) {
             return { hooks: [...this.hooksCache.values()], nextToken: undefined };
         }
 
         const generation = this.generation;
-        const response = await this.cfnService.listHooks(loadMore ? this.nextToken : undefined);
+        const response = await this.cfnService.listHooks(firstPage ? undefined : this.nextToken);
 
         if (generation !== this.generation) {
             return {
@@ -198,6 +199,7 @@ export class HooksManager {
         this.addSummaries(this.hooksCache, response.hooks);
 
         this.nextToken = response.nextToken;
+        this.pagedListStarted = true;
 
         return {
             hooks: [...this.hooksCache.values()],
@@ -263,6 +265,7 @@ export class HooksManager {
         const arn = params.arn ?? (typeName ? this.hookDetailsCache.get(typeName)?.arn : undefined);
         this.generation += 1;
         this.inFlightDescribes.clear();
+        this.resetPagedList();
         for (const key of [typeName, arn]) {
             if (key) {
                 this.hookDetailsCache.delete(key);
@@ -286,10 +289,15 @@ export class HooksManager {
     public clearCache(): void {
         this.generation += 1;
         this.inFlightDescribes.clear();
-        this.hooksCache.clear();
+        this.resetPagedList();
         this.hookDetailsCache.clear();
         this.hookCache.invalidateAll();
+    }
+
+    private resetPagedList(): void {
+        this.hooksCache.clear();
         this.nextToken = undefined;
+        this.pagedListStarted = false;
     }
 
     private addSummaries(target: Map<string, HookSummary>, hooks: TypeSummary[]): Map<string, HookSummary> {

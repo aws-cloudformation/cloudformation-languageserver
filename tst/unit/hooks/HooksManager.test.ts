@@ -423,7 +423,34 @@ describe('HooksManager', () => {
             expect(mockCfnService.listHooks).toHaveBeenCalledOnce();
             mockCfnService.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'Hook2', TypeArn: 'arn:2' }] });
             const next = await manager.listHooks(true);
-            expect(next.hooks.map((hook) => hook.typeName)).not.toContain('Hook1');
+            expect(next.hooks.map((hook) => hook.typeName)).toEqual(['Hook2']);
+        });
+
+        it('reloads the first page on load more after a membership change ends a completed listing', async () => {
+            mockCfnService.listHooks
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }] })
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook2', TypeArn: 'arn:2' }] });
+
+            await manager.listHooks();
+            manager.invalidateHookMembership({ typeName: 'Hook1' });
+            const result = await manager.listHooks(true);
+
+            expect(result.hooks.map((hook) => hook.typeName)).toEqual(['Hook2']);
+            expect(mockCfnService.listHooks).toHaveBeenCalledTimes(2);
+            expect(mockCfnService.listHooks).toHaveBeenLastCalledWith(undefined);
+        });
+
+        it('does not continue an old page cursor after a membership change', async () => {
+            mockCfnService.listHooks
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }], nextToken: 'page-2' })
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook3', TypeArn: 'arn:3' }] });
+
+            await manager.listHooks();
+            manager.invalidateHookMembership({ arn: 'arn:1' });
+            const result = await manager.listHooks(true);
+
+            expect(result.hooks.map((hook) => hook.typeName)).toEqual(['Hook3']);
+            expect(mockCfnService.listHooks).toHaveBeenLastCalledWith(undefined);
         });
 
         it('does not let a listHooks page fetched before clearCache populate the hook list', async () => {
@@ -434,11 +461,12 @@ describe('HooksManager', () => {
             manager.clearCache();
             oldAccount.resolve({ hooks: [{ TypeName: 'OldHook', TypeArn: 'arn:old' }], nextToken: 'old-token' });
             const staleResult = await stale;
+            mockCfnService.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'NewHook', TypeArn: 'arn:new' }] });
             const afterClear = await manager.listHooks(true);
 
             expect(staleResult.hooks.map((hook) => hook.typeName)).toEqual(['OldHook']);
-            expect(afterClear.hooks).toEqual([]);
-            expect(mockCfnService.listHooks).toHaveBeenCalledOnce();
+            expect(afterClear.hooks.map((hook) => hook.typeName)).toEqual(['NewHook']);
+            expect(mockCfnService.listHooks).toHaveBeenLastCalledWith(undefined);
         });
     });
 
