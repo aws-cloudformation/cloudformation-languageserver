@@ -4,6 +4,8 @@ import { SyntaxTree } from '../context/syntaxtree/SyntaxTree';
 import { NodeType } from '../context/syntaxtree/utils/NodeType';
 import { FieldNames } from '../context/syntaxtree/utils/TreeSitterTypes';
 import { YamlSyntaxTree } from '../context/syntaxtree/YamlSyntaxTree';
+import { DocumentType } from '../document/Document';
+import { detectDocumentType } from '../document/DocumentUtils';
 import { GuardViolation, RuleEvaluation } from '../services/guard/GuardEngine';
 import { LoggerFactory } from '../telemetry/LoggerFactory';
 import { extractErrorMessage } from '../utils/errors/ErrorUtils';
@@ -149,7 +151,7 @@ function violationLocator(templateContent: string): (violation: GuardViolation) 
 
 function parseTemplate(templateContent: string): SyntaxTree | undefined {
     try {
-        return templateContent.trimStart().startsWith('{')
+        return detectDocumentType('', templateContent.trimStart()).type === DocumentType.JSON
             ? new JsonSyntaxTree(templateContent)
             : new YamlSyntaxTree(templateContent);
     } catch (error) {
