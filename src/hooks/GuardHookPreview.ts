@@ -1,3 +1,4 @@
+import { SyntaxNode } from 'tree-sitter';
 import { DiagnosticSeverity, Range } from 'vscode-languageserver';
 import { JsonSyntaxTree } from '../context/syntaxtree/JsonSyntaxTree';
 import { SyntaxTree } from '../context/syntaxtree/SyntaxTree';
@@ -166,12 +167,7 @@ function keyRangeForPath(tree: SyntaxTree, path: string): Range | undefined {
     if (!node || !fullyResolved) {
         return undefined;
     }
-    const pair = NodeType.isPairNode(node, tree.type)
-        ? node
-        : node.parent && NodeType.isPairNode(node.parent, tree.type)
-          ? node.parent
-          : undefined;
-    const keyNode = pair?.childForFieldName(FieldNames.KEY);
+    const keyNode = enclosingPair(node, tree.type)?.childForFieldName(FieldNames.KEY);
     if (!keyNode) {
         return undefined;
     }
@@ -179,4 +175,11 @@ function keyRangeForPath(tree: SyntaxTree, path: string): Range | undefined {
         start: { line: keyNode.startPosition.row, character: keyNode.startPosition.column },
         end: { line: keyNode.endPosition.row, character: keyNode.endPosition.column },
     };
+}
+
+function enclosingPair(node: SyntaxNode, type: DocumentType): SyntaxNode | undefined {
+    if (NodeType.isPairNode(node, type)) {
+        return node;
+    }
+    return node.parent && NodeType.isPairNode(node.parent, type) ? node.parent : undefined;
 }
