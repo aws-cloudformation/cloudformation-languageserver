@@ -269,12 +269,7 @@ export class HooksManager {
     }
 
     public invalidateHookMembership(params: { typeName?: string; arn?: string }): void {
-        const typeName =
-            params.typeName ??
-            (params.arn
-                ? (this.hookDetailsCache.get(params.arn)?.typeName ??
-                  [...this.hooksCache.values()].find((hook) => hook.typeArn === params.arn)?.typeName)
-                : undefined);
+        const typeName = params.typeName ?? (params.arn ? this.typeNameForArn(params.arn) : undefined);
         const arn = params.arn ?? (typeName ? this.hookDetailsCache.get(typeName)?.arn : undefined);
         for (const key of [typeName, arn]) {
             if (key) {
@@ -288,6 +283,13 @@ export class HooksManager {
         } else {
             this.hookCache.invalidateAllConfigurations();
         }
+    }
+
+    private typeNameForArn(arn: string): string | undefined {
+        return (
+            this.hookDetailsCache.get(arn)?.typeName ??
+            [...this.hooksCache.values()].find((hook) => hook.typeArn === arn)?.typeName
+        );
     }
 
     public clearCache(): void {
