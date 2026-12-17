@@ -1,9 +1,9 @@
 import { OutputFormatType, ShowSummaryType, ValidateBuilder } from '@aws/cloudformation-guard/guard';
 import { LRUCache } from 'lru-cache';
 import { DiagnosticSeverity } from 'vscode-languageserver';
-import { z } from 'zod';
 import { LoggerFactory } from '../../telemetry/LoggerFactory';
 import { extractErrorMessage } from '../../utils/errors/ErrorUtils';
+import { parseEvaluatedRuleCount } from './GuardOutputParser';
 
 /**
  * Represents a Guard rule violation found during validation
@@ -54,14 +54,6 @@ const EMPTY_TEMPLATE = '{"Resources":{}}';
 
 const UNPARSED_RULE_ERROR =
     'cfn-guard evaluated no rules from this file. Check that it contains at least one clause or rule block, and that each clause is valid Guard syntax.';
-
-const EvaluationReportSchema = z.array(
-    z.object({
-        not_compliant: z.array(z.unknown()),
-        not_applicable: z.array(z.unknown()),
-        compliant: z.array(z.unknown()),
-    }),
-);
 
 /**
  * Represents a Guard rule for policy validation
@@ -172,11 +164,7 @@ export class GuardEngine {
                 .outputFormat(OutputFormatType.JSON)
                 .tryBuildAndExecute(JSON.stringify({ rules: [ruleContent], data: [EMPTY_TEMPLATE] })) as string;
 
-            const count = EvaluationReportSchema.parse(JSON.parse(output)).reduce(
-                (total, report) =>
-                    total + report.not_compliant.length + report.not_applicable.length + report.compliant.length,
-                0,
-            );
+            const count = parseEvaluatedRuleCount(output);
             this.evaluatedRuleCounts.set(ruleContent, count);
             return count;
         } catch (error) {
