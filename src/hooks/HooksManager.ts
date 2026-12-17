@@ -183,6 +183,7 @@ export class HooksManager {
     public async listHooks(loadMore?: boolean): Promise<ListHooksResult> {
         if (!loadMore) {
             this.hooksCache.clear();
+            this.hookCache.invalidateHookList();
             this.nextToken = undefined;
         } else if (!this.nextToken) {
             return { hooks: [...this.hooksCache.values()], nextToken: undefined };

@@ -756,6 +756,18 @@ describe('HooksManager', () => {
             expect(pagedMock.getHookConfiguration).toHaveBeenCalledTimes(2);
         });
 
+        it('refreshes the drained hook list but keeps cached configurations when listHooks starts over', async () => {
+            pagedMock.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }] });
+
+            await pagedManager.listAllHooksDetailed();
+            await pagedManager.listHooks();
+            await pagedManager.listAllHooksDetailed();
+            await pagedManager.listHooksDetailed();
+
+            expect(pagedMock.listHooks).toHaveBeenCalledTimes(4);
+            expect(pagedMock.getHookConfiguration).toHaveBeenCalledOnce();
+        });
+
         it('does not move the paged listHooks cursor', async () => {
             pagedMock.listHooks
                 .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }], nextToken: 'tree-token' })

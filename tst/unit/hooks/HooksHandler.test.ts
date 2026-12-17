@@ -86,7 +86,7 @@ describe('HooksHandler', () => {
             expect(result.hooks).toHaveLength(1);
             expect(result.hooks[0].typeName).toBe('Private::Guard::S3Check');
             expect(mockHooksManager.listHooks).toHaveBeenCalledWith(false);
-            expect(mockHooksManager.clearCache).toHaveBeenCalledOnce();
+            expect(mockHooksManager.clearCache).not.toHaveBeenCalled();
         });
 
         it('should pass loadMore to HooksManager', async () => {

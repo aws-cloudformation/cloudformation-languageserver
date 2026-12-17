@@ -119,9 +119,6 @@ export function listHooksHandler(components: HooksComponents): RequestHandler<Li
     return async (params) => {
         try {
             const parsed = parseWithPrettyError(parseListHooksParams, params);
-            if (!parsed.loadMore) {
-                components.hooksManager.clearCache();
-            }
             return await components.hooksManager.listHooks(parsed.loadMore);
         } catch (error) {
             handleLspError(error, 'listHooks');
