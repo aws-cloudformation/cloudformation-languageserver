@@ -10,7 +10,7 @@ import { detectDocumentType } from '../document/DocumentUtils';
 import { GuardViolation, RuleEvaluation } from '../services/guard/GuardEngine';
 import { LoggerFactory } from '../telemetry/LoggerFactory';
 import { extractErrorMessage } from '../utils/errors/ErrorUtils';
-import { buildStackHookContext, buildStackHookInput } from './GuardHookInput';
+import { buildStackHookContext, buildStackHookInputWithInsertion, StackHookInput } from './GuardHookInput';
 import {
     DetailedHook,
     GuardHookPreviewEntry,
@@ -92,8 +92,8 @@ async function previewSingleHook(
             accountId: deps.accountId,
         });
 
-        const data = buildStackHookInput(templateContent, hookContext);
-        const toSource = sourcePositionMapper(templateContent, data);
+        const { data, insertion } = buildStackHookInputWithInsertion(templateContent, hookContext);
+        const toSource = sourcePositionMapper(templateContent, insertion);
         const evaluation = deps.evaluateRule({
             ruleContent,
             data,
@@ -184,27 +184,19 @@ function identity(location: GuardViolation['location']): Position {
 
 function sourcePositionMapper(
     templateContent: string,
-    data: string,
+    insertion: StackHookInput['insertion'],
 ): (location: GuardViolation['location']) => Position {
-    const insertedLength = data.length - templateContent.length;
-    if (insertedLength <= 0) {
+    if (!insertion) {
         return identity;
     }
-    let offset = 0;
-    while (offset < templateContent.length && templateContent[offset] === data[offset]) {
-        offset++;
-    }
-    if (data.slice(offset + insertedLength) !== templateContent.slice(offset)) {
-        return identity;
-    }
-    const before = templateContent.slice(0, offset);
+    const before = templateContent.slice(0, insertion.offset);
     const line = before.split('\n').length - 1;
-    const column = offset - (before.lastIndexOf('\n') + 1);
+    const column = insertion.offset - (before.lastIndexOf('\n') + 1);
     return (location) => {
         if (location.line !== line || location.column < column) {
             return identity(location);
         }
-        return { line, character: Math.max(column, location.column - insertedLength) };
+        return { line, character: Math.max(column, location.column - insertion.length) };
     };
 }
 
