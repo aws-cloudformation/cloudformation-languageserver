@@ -423,6 +423,23 @@ describe('HooksHandler rule/config endpoints', () => {
             expect(mockHooksManager.invalidateHookMembership).toHaveBeenCalledWith({ typeName: 'Private::Guard::Foo' });
         });
 
+        it('invalidates every hook configuration when the created hook has no string Alias', async () => {
+            mockCcapiService.createResource.mockResolvedValue({ OperationStatus: 'SUCCESS', Identifier: 'id' });
+            const desiredState = JSON.stringify({
+                Alias: 42,
+                ExecutionRole: 'arn:aws:iam::123456789012:role/r',
+                FailureMode: 'FAIL',
+                HookStatus: 'ENABLED',
+                RuleLocation: { Uri: 's3://b/r.guard' },
+                TargetOperations: ['RESOURCE'],
+            });
+
+            const handler = createGuardHookHandler(components);
+            await handler({ desiredState }, CancellationToken.None);
+
+            expect(mockHooksManager.invalidateHookMembership).toHaveBeenCalledWith({ typeName: undefined });
+        });
+
         it('throws on a non-SUCCESS terminal status such as CANCEL_COMPLETE', async () => {
             mockCcapiService.createResource.mockResolvedValue({
                 OperationStatus: 'CANCEL_COMPLETE',

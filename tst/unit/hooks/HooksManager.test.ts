@@ -831,6 +831,16 @@ describe('HooksManager', () => {
             expect(cfgMock.getHookConfiguration).toHaveBeenCalledTimes(4);
         });
 
+        it('invalidateHookMembership with no type name or arn drops every cached configuration', async () => {
+            await cfgManager.getConfiguration('Hook1');
+            await cfgManager.getConfiguration('Hook2');
+            cfgManager.invalidateHookMembership({ typeName: undefined });
+            await cfgManager.getConfiguration('Hook1');
+            await cfgManager.getConfiguration('Hook2');
+
+            expect(cfgMock.getHookConfiguration).toHaveBeenCalledTimes(4);
+        });
+
         it('invalidateHookMembership by a listed arn drops only that hook', async () => {
             cfgMock.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'A', TypeArn: 'arn:a' }] });
             await cfgManager.listHooks();
