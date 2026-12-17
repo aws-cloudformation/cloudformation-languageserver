@@ -378,6 +378,54 @@ describe('HooksManager', () => {
             expect(mockCfnService.describeHook).toHaveBeenCalledTimes(2);
         });
 
+        it('does not cache a describe by arn that was in flight when its hook was invalidated by type name', async () => {
+            const pending = deferred<{ TypeName: string; Arn: string; Visibility: string }>();
+            mockCfnService.describeHook
+                .mockReturnValueOnce(pending.promise)
+                .mockResolvedValue({ TypeName: 'Hook1', Arn: 'arn:new', Visibility: 'PRIVATE' });
+
+            const stale = manager.describeHook({ arn: 'arn:old' });
+            manager.invalidateHookMembership({ typeName: 'Hook1' });
+            pending.resolve({ TypeName: 'Hook1', Arn: 'arn:old', Visibility: 'PRIVATE' });
+            await stale;
+            const result = await manager.describeHook({ typeName: 'Hook1' });
+
+            expect(result.arn).toBe('arn:new');
+            expect(mockCfnService.describeHook).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not cache a describe by type name that was in flight when its hook was invalidated by arn', async () => {
+            const pending = deferred<{ TypeName: string; Arn: string; Visibility: string }>();
+            mockCfnService.describeHook
+                .mockReturnValueOnce(pending.promise)
+                .mockResolvedValue({ TypeName: 'Hook1', Arn: 'arn:new', Visibility: 'PRIVATE' });
+
+            const stale = manager.describeHook({ typeName: 'Hook1' });
+            manager.invalidateHookMembership({ arn: 'arn:old' });
+            pending.resolve({ TypeName: 'Hook1', Arn: 'arn:old', Visibility: 'PRIVATE' });
+            await stale;
+            const result = await manager.describeHook({ arn: 'arn:old' });
+
+            expect(result.arn).toBe('arn:new');
+            expect(mockCfnService.describeHook).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not let a listHooks page fetched before a membership change populate the hook list', async () => {
+            const before = deferred<{ hooks: Array<{ TypeName: string; TypeArn: string }>; nextToken?: string }>();
+            mockCfnService.listHooks.mockReturnValueOnce(before.promise);
+
+            const stale = manager.listHooks();
+            manager.invalidateHookMembership({ typeName: 'Hook2' });
+            before.resolve({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }], nextToken: 'old-token' });
+            const staleResult = await stale;
+
+            expect(staleResult.hooks.map((hook) => hook.typeName)).toEqual(['Hook1']);
+            expect(mockCfnService.listHooks).toHaveBeenCalledOnce();
+            mockCfnService.listHooks.mockResolvedValue({ hooks: [{ TypeName: 'Hook2', TypeArn: 'arn:2' }] });
+            const next = await manager.listHooks(true);
+            expect(next.hooks.map((hook) => hook.typeName)).not.toContain('Hook1');
+        });
+
         it('does not let a listHooks page fetched before clearCache populate the hook list', async () => {
             const oldAccount = deferred<{ hooks: Array<{ TypeName: string; TypeArn: string }>; nextToken?: string }>();
             mockCfnService.listHooks.mockReturnValueOnce(oldAccount.promise);

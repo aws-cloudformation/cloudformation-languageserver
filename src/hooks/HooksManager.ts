@@ -261,10 +261,11 @@ export class HooksManager {
     public invalidateHookMembership(params: { typeName?: string; arn?: string }): void {
         const typeName = params.typeName ?? (params.arn ? this.typeNameForArn(params.arn) : undefined);
         const arn = params.arn ?? (typeName ? this.hookDetailsCache.get(typeName)?.arn : undefined);
+        this.generation += 1;
+        this.inFlightDescribes.clear();
         for (const key of [typeName, arn]) {
             if (key) {
                 this.hookDetailsCache.delete(key);
-                this.inFlightDescribes.delete(key);
             }
         }
         this.hookCache.invalidateHookList();
