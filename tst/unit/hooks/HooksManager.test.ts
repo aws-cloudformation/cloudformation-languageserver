@@ -319,6 +319,79 @@ describe('HooksManager', () => {
 
             expect(mockCfnService.describeHook).toHaveBeenCalledTimes(2);
         });
+
+        it('does not let a describe started before clearCache join or populate the cache after it', async () => {
+            const oldAccount = deferred<{ TypeName: string; Arn: string; Visibility: string }>();
+            mockCfnService.describeHook
+                .mockReturnValueOnce(oldAccount.promise)
+                .mockResolvedValue({ TypeName: 'Hook1', Arn: 'arn:new', Visibility: 'PRIVATE' });
+
+            const stale = manager.describeHook({ typeName: 'Hook1' });
+            manager.clearCache();
+            const fresh = manager.describeHook({ typeName: 'Hook1' });
+            oldAccount.resolve({ TypeName: 'Hook1', Arn: 'arn:old', Visibility: 'PRIVATE' });
+
+            const [staleResult, freshResult] = await Promise.all([stale, fresh]);
+            const byTypeName = await manager.describeHook({ typeName: 'Hook1' });
+            const byOldArn = await manager.describeHook({ arn: 'arn:old' });
+
+            expect(staleResult.arn).toBe('arn:old');
+            expect(freshResult.arn).toBe('arn:new');
+            expect(byTypeName.arn).toBe('arn:new');
+            expect(byOldArn.arn).toBe('arn:new');
+            expect(mockCfnService.describeHook).toHaveBeenCalledTimes(3);
+        });
+
+        it('does not let a describe that settles after clearCache drop a newer in-flight describe', async () => {
+            const oldAccount = deferred<{ TypeName: string; Arn: string; Visibility: string }>();
+            const newAccount = deferred<{ TypeName: string; Arn: string; Visibility: string }>();
+            mockCfnService.describeHook.mockReturnValueOnce(oldAccount.promise).mockReturnValueOnce(newAccount.promise);
+
+            const stale = manager.describeHook({ typeName: 'Hook1' });
+            manager.clearCache();
+            const fresh = manager.describeHook({ typeName: 'Hook1' });
+            oldAccount.resolve({ TypeName: 'Hook1', Arn: 'arn:old', Visibility: 'PRIVATE' });
+            await stale;
+            const joined = manager.describeHook({ typeName: 'Hook1' });
+            newAccount.resolve({ TypeName: 'Hook1', Arn: 'arn:new', Visibility: 'PRIVATE' });
+
+            const [freshResult, joinedResult] = await Promise.all([fresh, joined]);
+
+            expect(freshResult.arn).toBe('arn:new');
+            expect(joinedResult.arn).toBe('arn:new');
+            expect(mockCfnService.describeHook).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not cache a describe that was in flight when its hook membership changed', async () => {
+            const pending = deferred<{ TypeName: string; Arn: string; Visibility: string }>();
+            mockCfnService.describeHook
+                .mockReturnValueOnce(pending.promise)
+                .mockResolvedValue({ TypeName: 'Hook1', Arn: 'arn:new', Visibility: 'PRIVATE' });
+
+            const stale = manager.describeHook({ typeName: 'Hook1' });
+            manager.invalidateHookMembership({ typeName: 'Hook1' });
+            pending.resolve({ TypeName: 'Hook1', Arn: 'arn:old', Visibility: 'PRIVATE' });
+            await stale;
+            const result = await manager.describeHook({ typeName: 'Hook1' });
+
+            expect(result.arn).toBe('arn:new');
+            expect(mockCfnService.describeHook).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not let a listHooks page fetched before clearCache populate the hook list', async () => {
+            const oldAccount = deferred<{ hooks: Array<{ TypeName: string; TypeArn: string }>; nextToken?: string }>();
+            mockCfnService.listHooks.mockReturnValueOnce(oldAccount.promise);
+
+            const stale = manager.listHooks();
+            manager.clearCache();
+            oldAccount.resolve({ hooks: [{ TypeName: 'OldHook', TypeArn: 'arn:old' }], nextToken: 'old-token' });
+            const staleResult = await stale;
+            const afterClear = await manager.listHooks(true);
+
+            expect(staleResult.hooks.map((hook) => hook.typeName)).toEqual(['OldHook']);
+            expect(afterClear.hooks).toEqual([]);
+            expect(mockCfnService.listHooks).toHaveBeenCalledOnce();
+        });
     });
 
     describe('parseHookConfiguration()', () => {

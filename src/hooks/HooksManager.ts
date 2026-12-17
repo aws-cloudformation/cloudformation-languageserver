@@ -79,13 +79,19 @@ export function parseHookConfiguration(rawConfiguration: string): ParsedHookConf
     };
 }
 
+type InFlightDescribe = {
+    generation: number;
+    promise: Promise<DescribeHookResult>;
+};
+
 export class HooksManager {
     private readonly hooksCache: Map<string, HookSummary> = new Map();
     private readonly hookDetailsCache: Map<string, DescribeHookResult> = new Map();
-    private readonly inFlightDescribes: Map<string, Promise<DescribeHookResult>> = new Map();
+    private readonly inFlightDescribes: Map<string, InFlightDescribe> = new Map();
     private readonly hookUpdateChains: Map<string, Promise<unknown>> = new Map();
     private inFlightListAllDetailed?: Promise<DetailedHook[]>;
     private nextToken?: string;
+    private generation = 0;
 
     constructor(
         private readonly cfnService: CfnService,
@@ -198,7 +204,17 @@ export class HooksManager {
             return { hooks: [...this.hooksCache.values()], nextToken: undefined };
         }
 
+        const generation = this.generation;
         const response = await this.cfnService.listHooks(loadMore ? this.nextToken : undefined);
+
+        if (generation !== this.generation) {
+            return {
+                hooks: response.hooks
+                    .filter((hook) => hook.TypeName)
+                    .map((hook) => this.mapTypeSummaryToHookSummary(hook)),
+                nextToken: response.nextToken,
+            };
+        }
 
         for (const hook of response.hooks) {
             if (hook.TypeName && !this.hooksCache.has(hook.TypeName)) {
@@ -226,22 +242,32 @@ export class HooksManager {
         }
 
         const inFlight = this.inFlightDescribes.get(cacheKey);
-        if (inFlight) {
-            return await inFlight;
+        if (inFlight?.generation === this.generation) {
+            return await inFlight.promise;
         }
 
-        const pending = this.fetchHookDetails(params, cacheKey);
-        this.inFlightDescribes.set(cacheKey, pending);
+        const entry: InFlightDescribe = { generation: this.generation, promise: this.fetchHookDetails(params) };
+        this.inFlightDescribes.set(cacheKey, entry);
         try {
-            return await pending;
+            const result = await entry.promise;
+            if (this.inFlightDescribes.get(cacheKey) === entry && entry.generation === this.generation) {
+                for (const key of new Set([cacheKey, result.typeName, result.arn])) {
+                    if (key) {
+                        this.hookDetailsCache.set(key, result);
+                    }
+                }
+            }
+            return result;
         } finally {
-            this.inFlightDescribes.delete(cacheKey);
+            if (this.inFlightDescribes.get(cacheKey) === entry) {
+                this.inFlightDescribes.delete(cacheKey);
+            }
         }
     }
 
-    private async fetchHookDetails(params: DescribeHookParams, cacheKey: string): Promise<DescribeHookResult> {
+    private async fetchHookDetails(params: DescribeHookParams): Promise<DescribeHookResult> {
         const response = await this.cfnService.describeHook(params);
-        const result: DescribeHookResult = {
+        return {
             typeName: response.TypeName ?? '',
             arn: response.Arn ?? '',
             description: response.Description,
@@ -251,13 +277,6 @@ export class HooksManager {
             defaultVersionId: response.DefaultVersionId,
             lastUpdated: response.LastUpdated?.toISOString(),
         };
-
-        for (const key of new Set([cacheKey, result.typeName, result.arn])) {
-            if (key) {
-                this.hookDetailsCache.set(key, result);
-            }
-        }
-        return result;
     }
 
     public invalidateHookConfiguration(typeName: string): void {
@@ -275,6 +294,7 @@ export class HooksManager {
         for (const key of [typeName, arn]) {
             if (key) {
                 this.hookDetailsCache.delete(key);
+                this.inFlightDescribes.delete(key);
             }
         }
         this.hookCache.invalidateHookList();
@@ -286,6 +306,8 @@ export class HooksManager {
     }
 
     public clearCache(): void {
+        this.generation += 1;
+        this.inFlightDescribes.clear();
         this.hooksCache.clear();
         this.hookDetailsCache.clear();
         this.hookCache.invalidateAll();
