@@ -340,6 +340,29 @@ describe('previewGuardHooks', () => {
             expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 0, column: 14 });
         });
 
+        it('maps a fallback column at the first key back exactly when that key shares a prefix with HookContext', async () => {
+            const template = '{"HookConfiguration":{},"Resources":{"Bucket":{"Type":"AWS::S3::Bucket"}}}';
+            const hookContextLength =
+                buildStackHookInput(template, buildStackHookContext({ hookTypeName: hook().typeName })).length -
+                template.length;
+
+            const violation = await previewWithLocation(template, {
+                line: 0,
+                column: 1 + hookContextLength,
+                path: '/Missing',
+            });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 0, column: 1 });
+        });
+
+        it('maps a fallback column on a CRLF JSON template only on the line where HookContext was injected', async () => {
+            const template = '{\r\n  "Resources": {\r\n    "Bucket": { "Type": "AWS::S3::Bucket" }\r\n  }\r\n}';
+
+            const violation = await previewWithLocation(template, { line: 2, column: 16, path: '/Missing' });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 2, column: 16 });
+        });
+
         it('anchors a JSON array element violation on the element in a real evaluation', async () => {
             const engine = new GuardEngine();
             const template = '{"Resources":{"Bucket":{"Type":"AWS::S3::Bucket","Properties":{"Names":["ok","bad"]}}}}';
