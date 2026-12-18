@@ -453,6 +453,48 @@ describe('HooksManager', () => {
             expect(mockCfnService.listHooks).toHaveBeenLastCalledWith(undefined);
         });
 
+        it('does not let a load more started before a refresh change the refreshed list or its cursor', async () => {
+            const oldPage2 = deferred<{ hooks: Array<{ TypeName: string; TypeArn: string }>; nextToken?: string }>();
+            mockCfnService.listHooks
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook1', TypeArn: 'arn:1' }], nextToken: 'old-page-2' })
+                .mockReturnValueOnce(oldPage2.promise)
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook3', TypeArn: 'arn:3' }], nextToken: 'new-page-2' })
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'Hook4', TypeArn: 'arn:4' }] });
+
+            await manager.listHooks();
+            const staleLoadMore = manager.listHooks(true);
+            const refreshed = await manager.listHooks();
+            oldPage2.resolve({ hooks: [{ TypeName: 'Hook2', TypeArn: 'arn:2' }], nextToken: 'old-page-3' });
+            const staleResult = await staleLoadMore;
+            const next = await manager.listHooks(true);
+
+            expect(staleResult.hooks.map((hook) => hook.typeName)).toEqual(['Hook2']);
+            expect(refreshed.hooks.map((hook) => hook.typeName)).toEqual(['Hook3']);
+            expect(next.hooks.map((hook) => hook.typeName)).toEqual(['Hook3', 'Hook4']);
+            expect(mockCfnService.listHooks).toHaveBeenLastCalledWith('new-page-2');
+        });
+
+        it('keeps only the latest of two overlapping refreshes', async () => {
+            const firstRefresh = deferred<{
+                hooks: Array<{ TypeName: string; TypeArn: string }>;
+                nextToken?: string;
+            }>();
+            mockCfnService.listHooks
+                .mockReturnValueOnce(firstRefresh.promise)
+                .mockResolvedValueOnce({ hooks: [{ TypeName: 'New', TypeArn: 'arn:new' }], nextToken: 'new-page-2' });
+
+            const stale = manager.listHooks();
+            const latest = await manager.listHooks();
+            firstRefresh.resolve({ hooks: [{ TypeName: 'Old', TypeArn: 'arn:old' }], nextToken: 'old-page-2' });
+            await stale;
+            mockCfnService.listHooks.mockResolvedValueOnce({ hooks: [] });
+            const next = await manager.listHooks(true);
+
+            expect(latest.hooks.map((hook) => hook.typeName)).toEqual(['New']);
+            expect(next.hooks.map((hook) => hook.typeName)).toEqual(['New']);
+            expect(mockCfnService.listHooks).toHaveBeenLastCalledWith('new-page-2');
+        });
+
         it('does not let a listHooks page fetched before clearCache populate the hook list', async () => {
             const oldAccount = deferred<{ hooks: Array<{ TypeName: string; TypeArn: string }>; nextToken?: string }>();
             mockCfnService.listHooks.mockReturnValueOnce(oldAccount.promise);

@@ -92,6 +92,7 @@ export class HooksManager {
     private nextToken?: string;
     private pagedListStarted = false;
     private generation = 0;
+    private pageGeneration = 0;
 
     constructor(
         private readonly cfnService: CfnService,
@@ -186,10 +187,10 @@ export class HooksManager {
             return { hooks: [...this.hooksCache.values()], nextToken: undefined };
         }
 
-        const generation = this.generation;
+        const pageGeneration = this.pageGeneration;
         const response = await this.cfnService.listHooks(firstPage ? undefined : this.nextToken);
 
-        if (generation !== this.generation) {
+        if (pageGeneration !== this.pageGeneration) {
             return {
                 hooks: [...this.addSummaries(new Map(), response.hooks).values()],
                 nextToken: response.nextToken,
@@ -295,6 +296,7 @@ export class HooksManager {
     }
 
     private resetPagedList(): void {
+        this.pageGeneration += 1;
         this.hooksCache.clear();
         this.nextToken = undefined;
         this.pagedListStarted = false;
