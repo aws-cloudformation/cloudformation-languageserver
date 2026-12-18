@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "@aws/cloudformation-languageserver@1.15.0",
-  "documentNamespace": "http://spdx.org/spdxdocs/@aws%2fcloudformation-languageserver-1.15.0-ce3e8679-776d-480b-9123-b6a056df803d",
+  "documentNamespace": "http://spdx.org/spdxdocs/@aws%2fcloudformation-languageserver-1.15.0-b943f48a-0868-4f0b-a297-ec7ad75ad4a3",
   "creationInfo": {
-    "created": "2026-11-25T20:55:59.654Z",
+    "created": "2026-12-18T22:11:46.351Z",
     "creators": [
       "Tool: npm/cli-11.17.0"
     ]
