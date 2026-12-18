@@ -121,4 +121,49 @@ describe('HookCache', () => {
         expect(await cache.getConfiguration('T', loader)).toBe('ok');
         expect(loader).toHaveBeenCalledTimes(2);
     });
+
+    it('invalidateConfiguration evicts only that hook', async () => {
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const loaderA = vi.fn().mockResolvedValue('a');
+        const loaderB = vi.fn().mockResolvedValue('b');
+
+        await cache.getConfiguration('A', loaderA);
+        await cache.getConfiguration('B', loaderB);
+        cache.invalidateConfiguration('A');
+        await cache.getConfiguration('A', loaderA);
+        await cache.getConfiguration('B', loaderB);
+
+        expect(loaderA).toHaveBeenCalledTimes(2);
+        expect(loaderB).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not keep a load that was in flight when its key was invalidated', async () => {
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        let resolveStale!: (value: string) => void;
+        const staleLoader = vi.fn().mockReturnValue(new Promise<string>((resolve) => (resolveStale = resolve)));
+        const freshLoader = vi.fn().mockResolvedValue('fresh');
+
+        const inFlight = cache.getConfiguration('T', staleLoader);
+        cache.invalidateConfiguration('T');
+        resolveStale('stale');
+
+        expect(await inFlight).toBe('stale');
+        expect(await cache.getConfiguration('T', freshLoader)).toBe('fresh');
+        expect(freshLoader).toHaveBeenCalledTimes(1);
+    });
+
+    it('caches the hook list until invalidateHookList', async () => {
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const loader = vi.fn().mockResolvedValue([{ typeName: 'T', typeArn: 'arn:t' }]);
+
+        await cache.getHookList(loader);
+        await cache.getHookList(loader);
+        cache.invalidateConfiguration('T');
+        await cache.getHookList(loader);
+        expect(loader).toHaveBeenCalledTimes(1);
+
+        cache.invalidateHookList();
+        await cache.getHookList(loader);
+        expect(loader).toHaveBeenCalledTimes(2);
+    });
 });

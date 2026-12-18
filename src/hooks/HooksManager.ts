@@ -79,13 +79,19 @@ export function parseHookConfiguration(rawConfiguration: string): ParsedHookConf
     };
 }
 
+type InFlightDescribe = {
+    generation: number;
+    promise: Promise<DescribeHookResult>;
+};
+
 export class HooksManager {
     private readonly hooksCache: Map<string, HookSummary> = new Map();
     private readonly hookDetailsCache: Map<string, DescribeHookResult> = new Map();
-    private readonly inFlightDescribes: Map<string, Promise<DescribeHookResult>> = new Map();
+    private readonly inFlightDescribes: Map<string, InFlightDescribe> = new Map();
     private readonly hookUpdateChains: Map<string, Promise<unknown>> = new Map();
-    private inFlightListAllDetailed?: Promise<DetailedHook[]>;
     private nextToken?: string;
+    private pagedListStarted = false;
+    private generation = 0;
 
     constructor(
         private readonly cfnService: CfnService,
@@ -94,17 +100,23 @@ export class HooksManager {
 
     public async listHooksDetailed(loadMore?: boolean): Promise<ListHooksDetailedResult> {
         const listed = await this.listHooks(loadMore);
+        return { hooks: await this.withConfigurations(listed.hooks), nextToken: listed.nextToken };
+    }
+
+    public async getConfiguration(typeName: string): Promise<string> {
+        return await this.hookCache.getConfiguration(typeName, () => this.cfnService.getHookConfiguration(typeName));
+    }
+
+    private async withConfigurations(hooks: HookSummary[]): Promise<DetailedHook[]> {
         const detailed: DetailedHook[] = [];
-        for (let i = 0; i < listed.hooks.length; i += DetailedFetchConcurrency) {
-            const batch = listed.hooks.slice(i, i + DetailedFetchConcurrency);
+        for (let i = 0; i < hooks.length; i += DetailedFetchConcurrency) {
+            const batch = hooks.slice(i, i + DetailedFetchConcurrency);
             const resolved = await Promise.all(
                 batch.map(async (hook) => {
                     let parsed: ParsedHookConfiguration;
                     let configuration: string | undefined;
                     try {
-                        configuration = await this.hookCache.getConfiguration(hook.typeName, () =>
-                            this.cfnService.getHookConfiguration(hook.typeName),
-                        );
+                        configuration = await this.getConfiguration(hook.typeName);
                         parsed = parseHookConfiguration(configuration);
                     } catch (error) {
                         log.warn(error, `Failed to read configuration for hook ${hook.typeName}`);
@@ -123,38 +135,24 @@ export class HooksManager {
             );
             detailed.push(...resolved);
         }
-        return { hooks: detailed, nextToken: listed.nextToken };
+        return detailed;
     }
 
     public async listAllHooksDetailed(): Promise<DetailedHook[]> {
-        const inFlight = this.inFlightListAllDetailed;
-        if (inFlight) {
-            return await inFlight;
-        }
-
-        const pending = this.drainAllHooksDetailed();
-        this.inFlightListAllDetailed = pending;
-        try {
-            return await pending;
-        } finally {
-            this.inFlightListAllDetailed = undefined;
-        }
+        const summaries = await this.hookCache.getHookList(() => this.drainAllHookSummaries());
+        return await this.withConfigurations(summaries);
     }
 
-    private async drainAllHooksDetailed(): Promise<DetailedHook[]> {
-        const accumulated = new Map<string, DetailedHook>();
-        let result = await this.listHooksDetailed();
-        for (const hook of result.hooks) {
-            accumulated.set(hook.typeName, hook);
-        }
+    private async drainAllHookSummaries(): Promise<HookSummary[]> {
+        const accumulated = new Map<string, HookSummary>();
+        let token: string | undefined;
         let previousToken: string | undefined;
-        while (result.nextToken !== undefined && result.nextToken !== previousToken) {
-            previousToken = result.nextToken;
-            result = await this.listHooksDetailed(true);
-            for (const hook of result.hooks) {
-                accumulated.set(hook.typeName, hook);
-            }
-        }
+        do {
+            previousToken = token;
+            const response = await this.cfnService.listHooks(token);
+            this.addSummaries(accumulated, response.hooks);
+            token = response.nextToken;
+        } while (token !== undefined && token !== previousToken);
         return [...accumulated.values()];
     }
 
@@ -180,22 +178,28 @@ export class HooksManager {
     }
 
     public async listHooks(loadMore?: boolean): Promise<ListHooksResult> {
-        if (!loadMore) {
-            this.hooksCache.clear();
-            this.nextToken = undefined;
+        const firstPage = !loadMore || !this.pagedListStarted;
+        if (firstPage) {
+            this.resetPagedList();
+            this.hookCache.invalidateHookList();
         } else if (!this.nextToken) {
             return { hooks: [...this.hooksCache.values()], nextToken: undefined };
         }
 
-        const response = await this.cfnService.listHooks(loadMore ? this.nextToken : undefined);
+        const generation = this.generation;
+        const response = await this.cfnService.listHooks(firstPage ? undefined : this.nextToken);
 
-        for (const hook of response.hooks) {
-            if (hook.TypeName && !this.hooksCache.has(hook.TypeName)) {
-                this.hooksCache.set(hook.TypeName, this.mapTypeSummaryToHookSummary(hook));
-            }
+        if (generation !== this.generation) {
+            return {
+                hooks: [...this.addSummaries(new Map(), response.hooks).values()],
+                nextToken: response.nextToken,
+            };
         }
 
+        this.addSummaries(this.hooksCache, response.hooks);
+
         this.nextToken = response.nextToken;
+        this.pagedListStarted = true;
 
         return {
             hooks: [...this.hooksCache.values()],
@@ -215,22 +219,32 @@ export class HooksManager {
         }
 
         const inFlight = this.inFlightDescribes.get(cacheKey);
-        if (inFlight) {
-            return await inFlight;
+        if (inFlight?.generation === this.generation) {
+            return await inFlight.promise;
         }
 
-        const pending = this.fetchHookDetails(params, cacheKey);
-        this.inFlightDescribes.set(cacheKey, pending);
+        const entry: InFlightDescribe = { generation: this.generation, promise: this.fetchHookDetails(params) };
+        this.inFlightDescribes.set(cacheKey, entry);
         try {
-            return await pending;
+            const result = await entry.promise;
+            if (this.inFlightDescribes.get(cacheKey) === entry && entry.generation === this.generation) {
+                for (const key of new Set([cacheKey, result.typeName, result.arn])) {
+                    if (key) {
+                        this.hookDetailsCache.set(key, result);
+                    }
+                }
+            }
+            return result;
         } finally {
-            this.inFlightDescribes.delete(cacheKey);
+            if (this.inFlightDescribes.get(cacheKey) === entry) {
+                this.inFlightDescribes.delete(cacheKey);
+            }
         }
     }
 
-    private async fetchHookDetails(params: DescribeHookParams, cacheKey: string): Promise<DescribeHookResult> {
+    private async fetchHookDetails(params: DescribeHookParams): Promise<DescribeHookResult> {
         const response = await this.cfnService.describeHook(params);
-        const result: DescribeHookResult = {
+        return {
             typeName: response.TypeName ?? '',
             arn: response.Arn ?? '',
             description: response.Description,
@@ -240,20 +254,59 @@ export class HooksManager {
             defaultVersionId: response.DefaultVersionId,
             lastUpdated: response.LastUpdated?.toISOString(),
         };
+    }
 
-        for (const key of new Set([cacheKey, result.typeName, result.arn])) {
+    public invalidateHookConfiguration(typeName: string): void {
+        this.hookCache.invalidateConfiguration(typeName);
+    }
+
+    public invalidateHookMembership(params: { typeName?: string; arn?: string }): void {
+        const typeName = params.typeName ?? (params.arn ? this.typeNameForArn(params.arn) : undefined);
+        const arn = params.arn ?? (typeName ? this.hookDetailsCache.get(typeName)?.arn : undefined);
+        this.generation += 1;
+        this.inFlightDescribes.clear();
+        this.resetPagedList();
+        for (const key of [typeName, arn]) {
             if (key) {
-                this.hookDetailsCache.set(key, result);
+                this.hookDetailsCache.delete(key);
             }
         }
-        return result;
+        this.hookCache.invalidateHookList();
+        if (typeName) {
+            this.hookCache.invalidateConfiguration(typeName);
+        } else {
+            this.hookCache.invalidateAllConfigurations();
+        }
+    }
+
+    private typeNameForArn(arn: string): string | undefined {
+        return (
+            this.hookDetailsCache.get(arn)?.typeName ??
+            [...this.hooksCache.values()].find((hook) => hook.typeArn === arn)?.typeName
+        );
     }
 
     public clearCache(): void {
-        this.hooksCache.clear();
+        this.generation += 1;
+        this.inFlightDescribes.clear();
+        this.resetPagedList();
         this.hookDetailsCache.clear();
         this.hookCache.invalidateAll();
+    }
+
+    private resetPagedList(): void {
+        this.hooksCache.clear();
         this.nextToken = undefined;
+        this.pagedListStarted = false;
+    }
+
+    private addSummaries(target: Map<string, HookSummary>, hooks: TypeSummary[]): Map<string, HookSummary> {
+        for (const hook of hooks) {
+            if (hook.TypeName && !target.has(hook.TypeName)) {
+                target.set(hook.TypeName, this.mapTypeSummaryToHookSummary(hook));
+            }
+        }
+        return target;
     }
 
     private mapTypeSummaryToHookSummary(summary: TypeSummary): HookSummary {

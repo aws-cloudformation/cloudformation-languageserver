@@ -36,7 +36,19 @@ export function buildStackHookContext(params: {
     };
 }
 
+export type StackHookInput = {
+    data: string;
+    insertion?: { offset: number; length: number };
+};
+
 export function buildStackHookInput(templateContent: string, hookContext: StackHookContext): string {
+    return buildStackHookInputWithInsertion(templateContent, hookContext).data;
+}
+
+export function buildStackHookInputWithInsertion(
+    templateContent: string,
+    hookContext: StackHookContext,
+): StackHookInput {
     const trimmed = templateContent.trim();
     if (trimmed.startsWith('{')) {
         try {
@@ -44,25 +56,32 @@ export function buildStackHookInput(templateContent: string, hookContext: StackH
             const validated = TemplateObjectSchema.parse(parsed);
             if ('HookContext' in validated) {
                 log.warn('Template already declares a top-level HookContext; leaving it as authored');
-                return templateContent;
+                return { data: templateContent };
             }
             return injectJsonHookContext(templateContent, hookContext, Object.keys(validated).length > 0);
         } catch (error) {
             log.warn(error, "Template began with '{' but is not valid JSON; skipping HookContext injection");
-            return templateContent;
+            return { data: templateContent };
         }
     }
     if (/^HookContext\s*:/m.test(templateContent)) {
         log.warn('Template already declares a top-level HookContext; leaving it as authored');
-        return templateContent;
+        return { data: templateContent };
     }
-    return `${templateContent.replace(/\s+$/, '')}\n${toYamlBlock(hookContext)}`;
+    return { data: `${templateContent.replace(/\s+$/, '')}\n${toYamlBlock(hookContext)}` };
 }
 
-function injectJsonHookContext(templateContent: string, hookContext: StackHookContext, hasKeys: boolean): string {
-    const braceIndex = templateContent.indexOf('{');
+function injectJsonHookContext(
+    templateContent: string,
+    hookContext: StackHookContext,
+    hasKeys: boolean,
+): StackHookInput {
+    const offset = templateContent.indexOf('{') + 1;
     const entry = `"HookContext":${JSON.stringify(hookContext)}${hasKeys ? ',' : ''}`;
-    return `${templateContent.slice(0, braceIndex + 1)}${entry}${templateContent.slice(braceIndex + 1)}`;
+    return {
+        data: `${templateContent.slice(0, offset)}${entry}${templateContent.slice(offset)}`,
+        insertion: { offset, length: entry.length },
+    };
 }
 
 function toYamlBlock(hookContext: StackHookContext): string {

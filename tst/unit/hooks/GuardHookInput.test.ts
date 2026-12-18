@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildStackHookContext, buildStackHookInput, PreviewInvocationPoint } from '../../../src/hooks/GuardHookInput';
+import {
+    buildStackHookContext,
+    buildStackHookInput,
+    buildStackHookInputWithInsertion,
+    PreviewInvocationPoint,
+} from '../../../src/hooks/GuardHookInput';
 
 describe('buildStackHookContext', () => {
     it('models a create operation with the hook identity', () => {
@@ -132,5 +137,17 @@ describe('buildStackHookInput', () => {
         const input = buildStackHookInput('{}', context);
 
         expect(JSON.parse(input)).toEqual({ HookContext: context });
+    });
+
+    it('reports where HookContext was inserted into a JSON template', () => {
+        const template = '{\n  "Resources": {}\n}';
+        const { data, insertion } = buildStackHookInputWithInsertion(template, context);
+
+        expect(insertion?.offset).toBe(1);
+        expect(data.slice(0, 1) + data.slice(1 + (insertion?.length ?? 0))).toBe(template);
+    });
+
+    it('reports no insertion for a YAML template', () => {
+        expect(buildStackHookInputWithInsertion('Resources: {}\n', context).insertion).toBeUndefined();
     });
 });

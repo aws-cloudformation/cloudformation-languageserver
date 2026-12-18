@@ -1,9 +1,22 @@
-import { DiagnosticSeverity } from 'vscode-languageserver';
-import { RuleEvaluation } from '../services/guard/GuardEngine';
+import { SyntaxNode } from 'tree-sitter';
+import { DiagnosticSeverity, Position, Range } from 'vscode-languageserver';
+import { JsonSyntaxTree } from '../context/syntaxtree/JsonSyntaxTree';
+import { SyntaxTree } from '../context/syntaxtree/SyntaxTree';
+import { NodeType } from '../context/syntaxtree/utils/NodeType';
+import { FieldNames } from '../context/syntaxtree/utils/TreeSitterTypes';
+import { YamlSyntaxTree } from '../context/syntaxtree/YamlSyntaxTree';
+import { DocumentType } from '../document/Document';
+import { detectDocumentType } from '../document/DocumentUtils';
+import { GuardViolation, RuleEvaluation } from '../services/guard/GuardEngine';
 import { LoggerFactory } from '../telemetry/LoggerFactory';
 import { extractErrorMessage } from '../utils/errors/ErrorUtils';
-import { buildStackHookContext, buildStackHookInput } from './GuardHookInput';
-import { DetailedHook, GuardHookPreviewEntry, PreviewGuardHooksResult } from './HooksRequestType';
+import { buildStackHookContext, buildStackHookInputWithInsertion, StackHookInput } from './GuardHookInput';
+import {
+    DetailedHook,
+    GuardHookPreviewEntry,
+    GuardHookPreviewViolation,
+    PreviewGuardHooksResult,
+} from './HooksRequestType';
 
 const log = LoggerFactory.getLogger('GuardHookPreview');
 
@@ -40,12 +53,13 @@ export async function previewGuardHooks(
     const detailed = await deps.listHooksDetailed();
     const applicable = detailed.filter(isPreviewableGuardHook);
     const ruleContentByUri = new Map<string, Promise<string>>();
+    const locate = violationLocator(templateContent);
     const hooks: GuardHookPreviewEntry[] = [];
 
     for (let i = 0; i < applicable.length; i += PreviewConcurrency) {
         const batch = applicable.slice(i, i + PreviewConcurrency);
         const resolved = await Promise.all(
-            batch.map((hook) => previewSingleHook(deps, templateContent, hook, ruleContentByUri)),
+            batch.map((hook) => previewSingleHook(deps, templateContent, hook, ruleContentByUri, locate)),
         );
         hooks.push(...resolved);
     }
@@ -58,6 +72,7 @@ async function previewSingleHook(
     templateContent: string,
     hook: PreviewableGuardHook,
     ruleContentByUri: Map<string, Promise<string>>,
+    locate: (violation: GuardViolation) => Range | undefined,
 ): Promise<GuardHookPreviewEntry> {
     const ruleUri = hook.ruleUri;
     const severity = hook.failureMode === 'WARN' ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error;
@@ -77,9 +92,11 @@ async function previewSingleHook(
             accountId: deps.accountId,
         });
 
+        const { data, insertion } = buildStackHookInputWithInsertion(templateContent, hookContext);
+        const toSource = sourcePositionMapper(templateContent, insertion);
         const evaluation = deps.evaluateRule({
             ruleContent,
-            data: buildStackHookInput(templateContent, hookContext),
+            data,
             severity,
             name: hook.typeName,
         });
@@ -96,12 +113,9 @@ async function previewSingleHook(
         return {
             ...base,
             valid: evaluation.violations.length === 0,
-            violations: evaluation.violations.map((violation) => ({
-                ruleName: violation.ruleName,
-                message: violation.message,
-                line: violation.location.line,
-                column: violation.location.column,
-            })),
+            violations: evaluation.violations.map((violation) =>
+                toPreviewViolation(violation, locate(violation) ?? toSource(violation.location)),
+            ),
         };
     } catch (error) {
         log.warn(error, `Failed to preview Guard hook ${hook.typeName} using rule ${ruleUri}`);
@@ -112,4 +126,83 @@ async function previewSingleHook(
             error: extractErrorMessage(error),
         };
     }
+}
+
+function toPreviewViolation(violation: GuardViolation, keyRange: Range | Position): GuardHookPreviewViolation {
+    const base = { ruleName: violation.ruleName, message: violation.message };
+    if (!('start' in keyRange)) {
+        return { ...base, line: keyRange.line, column: keyRange.character };
+    }
+    return {
+        ...base,
+        line: keyRange.start.line,
+        column: keyRange.start.character,
+        endLine: keyRange.end.line,
+        endColumn: keyRange.end.character,
+    };
+}
+
+function violationLocator(templateContent: string): (violation: GuardViolation) => Range | undefined {
+    let parsed: { tree?: SyntaxTree } | undefined;
+    return (violation) => {
+        const path = violation.location.path;
+        if (!path) {
+            return;
+        }
+        parsed ??= { tree: parseTemplate(templateContent) };
+        return parsed.tree ? keyRangeForPath(parsed.tree, path) : undefined;
+    };
+}
+
+function parseTemplate(templateContent: string): SyntaxTree | undefined {
+    try {
+        return detectDocumentType('', templateContent.trimStart()).type === DocumentType.JSON
+            ? new JsonSyntaxTree(templateContent)
+            : new YamlSyntaxTree(templateContent);
+    } catch (error) {
+        log.warn(error, 'Failed to parse template for Guard hook violation locations');
+        return undefined;
+    }
+}
+
+function keyRangeForPath(tree: SyntaxTree, path: string): Range | undefined {
+    const segments = path.replace(/^\//, '').split('/');
+    const { node, fullyResolved } = tree.getNodeByPath(segments);
+    if (!node || !fullyResolved) {
+        return undefined;
+    }
+    const anchor = enclosingPair(node, tree.type)?.childForFieldName(FieldNames.KEY) ?? node;
+    return {
+        start: { line: anchor.startPosition.row, character: anchor.startPosition.column },
+        end: { line: anchor.endPosition.row, character: anchor.endPosition.column },
+    };
+}
+
+function identity(location: GuardViolation['location']): Position {
+    return { line: location.line, character: location.column };
+}
+
+function sourcePositionMapper(
+    templateContent: string,
+    insertion: StackHookInput['insertion'],
+): (location: GuardViolation['location']) => Position {
+    if (!insertion) {
+        return identity;
+    }
+    const before = templateContent.slice(0, insertion.offset);
+    const line = before.split('\n').length - 1;
+    const column = insertion.offset - (before.lastIndexOf('\n') + 1);
+    return (location) => {
+        if (location.line !== line || location.column < column) {
+            return identity(location);
+        }
+        return { line, character: Math.max(column, location.column - insertion.length) };
+    };
+}
+
+function enclosingPair(node: SyntaxNode, type: DocumentType): SyntaxNode | undefined {
+    if (NodeType.isPairNode(node, type)) {
+        return node;
+    }
+    return node.parent && NodeType.isPairNode(node.parent, type) ? node.parent : undefined;
 }
