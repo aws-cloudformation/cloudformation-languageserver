@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import { previewGuardHooks, isPreviewableGuardHook } from '../../../src/hooks/GuardHookPreview';
+import { buildStackHookContext, buildStackHookInput } from '../../../src/hooks/GuardHookInput';
 import { DetailedHook } from '../../../src/hooks/HooksRequestType';
-import { GuardEngine, RuleEvaluation } from '../../../src/services/guard/GuardEngine';
+import { GuardEngine, GuardViolation, RuleEvaluation } from '../../../src/services/guard/GuardEngine';
 
 function hook(overrides: Partial<DetailedHook> = {}): DetailedHook {
     return {
@@ -154,7 +155,7 @@ describe('previewGuardHooks', () => {
                 fetchRuleContent: () => Promise.resolve('rule R { unbalanced'),
                 evaluateRule: () => ({
                     valid: false,
-                    parseErrors: ["Unclosed '{' in the Guard rule"],
+                    parseErrors: ["Unclosed '{'. A block is missing its closing bracket."],
                     violations: [],
                 }),
             },
@@ -253,5 +254,178 @@ describe('previewGuardHooks', () => {
         expect(violations.length).toBeGreaterThan(0);
         expect(violations[0].line).toBeGreaterThan(1);
         expect(violations[0].line).toBeLessThanOrEqual(template.split('\n').length);
+    });
+
+    describe('violation location', () => {
+        const versioningRule = [
+            "let buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]",
+            'rule s3_versioning when %buckets !empty {',
+            "    %buckets.Properties.VersioningConfiguration.Status == 'Enabled'",
+            '}',
+        ].join('\n');
+
+        async function previewTemplate(template: string) {
+            const engine = new GuardEngine();
+            const result = await previewGuardHooks(
+                {
+                    listHooksDetailed: () => Promise.resolve([hook()]),
+                    fetchRuleContent: () => Promise.resolve(versioningRule),
+                    evaluateRule: (params) => engine.evaluateRule(params),
+                },
+                template,
+            );
+            return result.hooks[0].violations;
+        }
+
+        async function previewWithLocation(template: string, location: GuardViolation['location']) {
+            const result = await previewGuardHooks(
+                {
+                    listHooksDetailed: () => Promise.resolve([hook()]),
+                    fetchRuleContent: () => Promise.resolve('rule r { }'),
+                    evaluateRule: () => ({
+                        valid: true,
+                        parseErrors: [],
+                        violations: [
+                            { ruleName: 'r', message: 'not compliant', severity: DiagnosticSeverity.Error, location },
+                        ],
+                    }),
+                },
+                template,
+            );
+            return result.hooks[0].violations[0];
+        }
+
+        const taggedBucket = [
+            'Resources:',
+            '  Bucket:',
+            '    Type: AWS::S3::Bucket',
+            '    Properties:',
+            '      Tags:',
+            '        - Key: team',
+            '          Value: hooks',
+        ].join('\n');
+
+        it("falls back to cfn-guard's line and column when the path does not resolve in the template", async () => {
+            const violation = await previewWithLocation(taggedBucket, {
+                line: 5,
+                column: 8,
+                path: '/Resources/Missing/Properties',
+            });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 5, column: 8 });
+        });
+
+        it('anchors a sequence item, which has no enclosing key, on the item itself', async () => {
+            const violation = await previewWithLocation(taggedBucket, {
+                line: 5,
+                column: 10,
+                path: '/Resources/Bucket/Properties/Tags/0',
+            });
+
+            expect(violation).toMatchObject({ line: 5, column: 8, endLine: 6, endColumn: 22 });
+        });
+
+        it("maps cfn-guard's fallback column on a single-line JSON template back past the injected HookContext", async () => {
+            const template = '{"Resources":{"Bucket":{"Type":"AWS::S3::Bucket"}}}';
+            const hookContextLength =
+                buildStackHookInput(template, buildStackHookContext({ hookTypeName: hook().typeName })).length -
+                template.length;
+
+            const violation = await previewWithLocation(template, {
+                line: 0,
+                column: 14 + hookContextLength,
+                path: '/Resources/Missing',
+            });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 0, column: 14 });
+        });
+
+        it('maps a fallback column at the first key back exactly when that key shares a prefix with HookContext', async () => {
+            const template = '{"HookConfiguration":{},"Resources":{"Bucket":{"Type":"AWS::S3::Bucket"}}}';
+            const hookContextLength =
+                buildStackHookInput(template, buildStackHookContext({ hookTypeName: hook().typeName })).length -
+                template.length;
+
+            const violation = await previewWithLocation(template, {
+                line: 0,
+                column: 1 + hookContextLength,
+                path: '/Missing',
+            });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 0, column: 1 });
+        });
+
+        it('maps a fallback column on a CRLF JSON template only on the line where HookContext was injected', async () => {
+            const template = '{\r\n  "Resources": {\r\n    "Bucket": { "Type": "AWS::S3::Bucket" }\r\n  }\r\n}';
+
+            const violation = await previewWithLocation(template, { line: 2, column: 16, path: '/Missing' });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 2, column: 16 });
+        });
+
+        it('anchors a JSON array element violation on the element in a real evaluation', async () => {
+            const engine = new GuardEngine();
+            const template = '{"Resources":{"Bucket":{"Type":"AWS::S3::Bucket","Properties":{"Names":["ok","bad"]}}}}';
+            const result = await previewGuardHooks(
+                {
+                    listHooksDetailed: () => Promise.resolve([hook()]),
+                    fetchRuleContent: () =>
+                        Promise.resolve(
+                            "let b = Resources.*[ Type == 'AWS::S3::Bucket' ]\nrule r when %b !empty { %b.Properties.Names[*] == 'ok' }",
+                        ),
+                    evaluateRule: (params) => engine.evaluateRule(params),
+                },
+                template,
+            );
+            const start = template.indexOf('"bad"');
+
+            expect(result.hooks[0].violations).toHaveLength(1);
+            expect(result.hooks[0].violations[0]).toMatchObject({
+                line: 0,
+                column: start,
+                endLine: 0,
+                endColumn: start + '"bad"'.length,
+            });
+        });
+
+        it("falls back to cfn-guard's line and column when the template does not parse", async () => {
+            const violation = await previewWithLocation('Resources: [', {
+                line: 0,
+                column: 11,
+                path: '/Resources/Bucket',
+            });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 0, column: 11 });
+        });
+
+        it("keeps cfn-guard's line and column when the violation has no path", async () => {
+            const violation = await previewWithLocation(taggedBucket, { line: 0, column: 0 });
+
+            expect(violation).toEqual({ ruleName: 'r', message: 'not compliant', line: 0, column: 0 });
+        });
+
+        it('anchors a YAML violation on the resource key', async () => {
+            const violations = await previewTemplate('Resources:\n  Bucket:\n    Type: AWS::S3::Bucket\n');
+
+            expect(violations).toHaveLength(1);
+            expect(violations[0]).toMatchObject({ line: 1, column: 2, endLine: 1, endColumn: 8 });
+        });
+
+        it('anchors a JSON violation on the resource key, not the brace before it', async () => {
+            const template = [
+                '{',
+                '  "Resources": {',
+                '    "Bucket": {',
+                '      "Type": "AWS::S3::Bucket"',
+                '    }',
+                '  }',
+                '}',
+            ].join('\n');
+
+            const violations = await previewTemplate(template);
+
+            expect(violations).toHaveLength(1);
+            expect(violations[0]).toMatchObject({ line: 2, column: 4, endLine: 2, endColumn: 12 });
+        });
     });
 });

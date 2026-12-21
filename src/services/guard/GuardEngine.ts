@@ -1,7 +1,9 @@
 import { OutputFormatType, ShowSummaryType, ValidateBuilder } from '@aws/cloudformation-guard/guard';
+import { LRUCache } from 'lru-cache';
 import { DiagnosticSeverity } from 'vscode-languageserver';
 import { LoggerFactory } from '../../telemetry/LoggerFactory';
 import { extractErrorMessage } from '../../utils/errors/ErrorUtils';
+import { parseEvaluatedRuleCount } from './GuardOutputParser';
 
 /**
  * Represents a Guard rule violation found during validation
@@ -48,6 +50,11 @@ const MESSAGE_LOCATION_PATTERN = /(\/[^\s[\]]*)\[L:(\d+),C:(\d+)\]/;
  */
 const SARIF_UNKNOWN_REGION_VALUE = 1;
 
+const EMPTY_TEMPLATE = '{"Resources":{}}';
+
+const UNPARSED_RULE_ERROR =
+    'cfn-guard evaluated no rules from this file. Check that it contains at least one clause or rule block, and that each clause is valid Guard syntax.';
+
 /**
  * Represents a Guard rule for policy validation
  */
@@ -72,6 +79,7 @@ export type RuleEvaluation = {
  */
 export class GuardEngine {
     private readonly log = LoggerFactory.getLogger(GuardEngine);
+    private readonly evaluatedRuleCounts = new LRUCache<string, number>({ max: 100 });
 
     /**
      * Validate CloudFormation template using Guard rules
@@ -97,7 +105,7 @@ export class GuardEngine {
 
             return this.convertSarifToViolations(result, rules, severity);
         } catch (error) {
-            throw new Error(`Guard validation failed: ${extractErrorMessage(error)}`);
+            throw new Error(`Guard validation failed: ${extractErrorMessage(error)}`, { cause: error });
         }
     }
 
@@ -125,10 +133,13 @@ export class GuardEngine {
 
         try {
             const violations = this.validateTemplate(params.data, [rule], severity);
+            if (violations.length === 0 && this.countEvaluatedRules(params.ruleContent, name) === 0) {
+                return { valid: false, parseErrors: [UNPARSED_RULE_ERROR], violations: [] };
+            }
             return { valid: true, parseErrors: [], violations };
         } catch (error) {
             this.log.warn(error, `Guard rule evaluation failed for ${name}`);
-            return { valid: false, parseErrors: [extractErrorMessage(error)], violations: [] };
+            return { valid: false, parseErrors: [describeRuleError(error)], violations: [] };
         }
     }
 
@@ -136,8 +147,30 @@ export class GuardEngine {
         ruleContent: string,
         sampleData?: string,
     ): { valid: boolean; parseErrors: string[]; violations: GuardViolation[] } {
-        const data = sampleData && sampleData.trim().length > 0 ? sampleData : '{"Resources":{}}';
+        const data = sampleData && sampleData.trim().length > 0 ? sampleData : EMPTY_TEMPLATE;
         return this.evaluateRule({ ruleContent, data, severity: DiagnosticSeverity.Error, name: 'candidate-rule' });
+    }
+
+    private countEvaluatedRules(ruleContent: string, name: string): number | undefined {
+        const cached = this.evaluatedRuleCounts.get(ruleContent);
+        if (cached !== undefined) {
+            return cached;
+        }
+        try {
+            const output = new ValidateBuilder()
+                .payload(true)
+                .structured(true)
+                .showSummary([ShowSummaryType.None])
+                .outputFormat(OutputFormatType.JSON)
+                .tryBuildAndExecute(JSON.stringify({ rules: [ruleContent], data: [EMPTY_TEMPLATE] })) as string;
+
+            const count = parseEvaluatedRuleCount(output);
+            this.evaluatedRuleCounts.set(ruleContent, count);
+            return count;
+        } catch (error) {
+            this.log.warn(error, `Could not count the rules cfn-guard evaluated for ${name}`);
+            return undefined;
+        }
     }
 
     private findSyntaxError(ruleContent: string): string | undefined {
@@ -235,7 +268,7 @@ export class GuardEngine {
             return 'The Guard rule is empty. Define at least one `rule <name> { ... }` block.';
         }
         if (stack.length > 0) {
-            return `Unclosed '${stack[stack.length - 1]}' in the Guard rule — a block is missing its closing bracket.`;
+            return `Unclosed '${stack[stack.length - 1]}'. A block is missing its closing bracket.`;
         }
         return undefined;
     }
@@ -367,4 +400,10 @@ function findRangeLiteralEnd(ruleContent: string, index: number): number {
         }
     }
     return -1;
+}
+
+function describeRuleError(error: unknown): string {
+    const cause = error instanceof Error && error.cause !== undefined ? error.cause : error;
+    const unresolved = /Could not resolve variable by name (\S+) across scopes/.exec(extractErrorMessage(cause));
+    return unresolved ? `Could not resolve variable '${unresolved[1]}'.` : extractErrorMessage(error);
 }

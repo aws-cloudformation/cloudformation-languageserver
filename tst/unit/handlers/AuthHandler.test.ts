@@ -35,10 +35,12 @@ describe('AuthHandler', () => {
         expect(awsCredentials.handleIamCredentialsUpdate.callCount).toBe(1);
         expect(awsCredentials.handleIamCredentialsUpdate.firstCall.args[0]).toStrictEqual(params);
         expect(result).toEqual({ success: true });
+        expect(mockComponents.hooksManager.clearCache.callCount).toBe(1);
     });
 
     test('iamCredentialsDeleteHandler calls handleIamCredentialsDelete', () => {
         iamCredentialsDeleteHandler(mockComponents)();
         expect(awsCredentials.handleIamCredentialsDelete.callCount).toBe(1);
+        expect(mockComponents.hooksManager.clearCache.callCount).toBe(1);
     });
 });

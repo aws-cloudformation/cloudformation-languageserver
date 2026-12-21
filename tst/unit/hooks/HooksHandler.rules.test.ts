@@ -39,6 +39,9 @@ describe('HooksHandler rule/config endpoints', () => {
     };
     let mockHooksManager: {
         clearCache: ReturnType<typeof vi.fn>;
+        getConfiguration: ReturnType<typeof vi.fn>;
+        invalidateHookConfiguration: ReturnType<typeof vi.fn>;
+        invalidateHookMembership: ReturnType<typeof vi.fn>;
         invalidateRuleContent: ReturnType<typeof vi.fn>;
         runExclusiveForType: <T>(typeName: string, task: () => Promise<T>) => Promise<T>;
     };
@@ -57,6 +60,11 @@ describe('HooksHandler rule/config endpoints', () => {
         mockCcapiService = { createResource: vi.fn() };
         mockHooksManager = {
             clearCache: vi.fn(),
+            getConfiguration: vi.fn((typeName: string) =>
+                (mockCfnService.getHookConfiguration as (t: string) => Promise<string>)(typeName),
+            ),
+            invalidateHookConfiguration: vi.fn(),
+            invalidateHookMembership: vi.fn(),
             invalidateRuleContent: vi.fn(),
             runExclusiveForType: (_typeName, task) => task(),
         };
@@ -412,7 +420,24 @@ describe('HooksHandler rule/config endpoints', () => {
                 'AWS::CloudFormation::GuardHook',
                 desiredState,
             );
-            expect(mockHooksManager.clearCache).toHaveBeenCalled();
+            expect(mockHooksManager.invalidateHookMembership).toHaveBeenCalledWith({ typeName: 'Private::Guard::Foo' });
+        });
+
+        it('invalidates every hook configuration when the created hook has no string Alias', async () => {
+            mockCcapiService.createResource.mockResolvedValue({ OperationStatus: 'SUCCESS', Identifier: 'id' });
+            const desiredState = JSON.stringify({
+                Alias: 42,
+                ExecutionRole: 'arn:aws:iam::123456789012:role/r',
+                FailureMode: 'FAIL',
+                HookStatus: 'ENABLED',
+                RuleLocation: { Uri: 's3://b/r.guard' },
+                TargetOperations: ['RESOURCE'],
+            });
+
+            const handler = createGuardHookHandler(components);
+            await handler({ desiredState }, CancellationToken.None);
+
+            expect(mockHooksManager.invalidateHookMembership).toHaveBeenCalledWith({ typeName: undefined });
         });
 
         it('throws on a non-SUCCESS terminal status such as CANCEL_COMPLETE', async () => {
@@ -434,12 +459,12 @@ describe('HooksHandler rule/config endpoints', () => {
             await expect(handler({ desiredState }, CancellationToken.None)).rejects.toThrow(
                 /Guard Hook creation failed/,
             );
-            expect(mockHooksManager.clearCache).toHaveBeenCalled();
+            expect(mockHooksManager.invalidateHookMembership).toHaveBeenCalledWith({ typeName: 'Private::Guard::Foo' });
         });
     });
 
     describe('setHookConfigurationHandler', () => {
-        it('writes the raw configuration through CfnService and clears the cache', async () => {
+        it('writes the raw configuration through CfnService and invalidates that hook', async () => {
             mockCfnService.setHookConfiguration.mockResolvedValue({
                 ConfigurationArn: 'arn:aws:cloudformation:us-east-1:123:type-configuration/hook/x',
             });
@@ -454,17 +479,17 @@ describe('HooksHandler rule/config endpoints', () => {
                 typeName: 'Private::Guard::S3Check',
                 configuration: '{"CloudFormationConfiguration":{}}',
             });
-            expect(mockHooksManager.clearCache).toHaveBeenCalled();
+            expect(mockHooksManager.invalidateHookConfiguration).toHaveBeenCalledWith('Private::Guard::S3Check');
         });
 
-        it('surfaces a CfnService failure via handleLspError and skips the cache clear', async () => {
+        it('surfaces a CfnService failure via handleLspError and skips the invalidation', async () => {
             mockCfnService.setHookConfiguration.mockRejectedValue(new Error('boom'));
             const handler = setHookConfigurationHandler(components);
 
             await expect(
                 handler({ typeName: 'Private::Guard::S3Check', configuration: '{}' }, CancellationToken.None),
             ).rejects.toThrow();
-            expect(mockHooksManager.clearCache).not.toHaveBeenCalled();
+            expect(mockHooksManager.invalidateHookConfiguration).not.toHaveBeenCalled();
         });
     });
 
