@@ -80,7 +80,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p standalone
-          unzip -o *.zip -d standalone
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -o ./*.zip -d standalone
+          elif command -v 7z >/dev/null 2>&1; then
+            7z x ./*.zip -ostandalone -y
+          else
+            echo "::error::No ZIP extraction tool is available."
+            exit 1
+          fi
           if [[ "${{ matrix.os }}" != "windows-latest" ]]; then
             chmod +x standalone/cfn-lsp-server-standalone.js
           fi
