@@ -167,11 +167,19 @@ describe('ResourceExporters', () => {
         });
 
         it('should instantiate resources from map correctly', () => {
-            for (const [resourceType, ResourceClass] of RESOURCE_EXPORTER_MAP) {
-                const resource = new ResourceClass(mockS3Service);
-                expect(resource.resourceType).toBe(resourceType);
-                expect(resource.propertyName).toBeDefined();
+            for (const [resourceType, resourceClasses] of RESOURCE_EXPORTER_MAP) {
+                for (const ResourceClass of resourceClasses) {
+                    const resource = new ResourceClass(mockS3Service);
+                    expect(resource.resourceType).toBe(resourceType);
+                    expect(resource.propertyName).toBeDefined();
+                }
             }
+        });
+
+        it('should contain every exporter from RESOURCES_EXPORT_LIST', () => {
+            const mappedClasses = [...RESOURCE_EXPORTER_MAP.values()].flat();
+
+            expect(new Set(mappedClasses)).toEqual(new Set(RESOURCES_EXPORT_LIST));
         });
     });
 
@@ -185,7 +193,7 @@ describe('ResourceExporters', () => {
         });
 
         it('should set TemplateURL to an HTTPS path-style S3 URL, not an s3:// URI', async () => {
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { TemplateURL: './nested.yaml' };
 
@@ -205,7 +213,7 @@ describe('ResourceExporters', () => {
         });
 
         it('should set Serverless::Application Location to an HTTPS URL', async () => {
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::Serverless::Application')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::Serverless::Application')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { Location: './app.yaml' };
 
@@ -218,7 +226,7 @@ describe('ResourceExporters', () => {
 
         it('should use the china endpoint suffix for cn regions', async () => {
             vi.mocked(mockS3Service.getRegion).mockReturnValue('cn-north-1');
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { TemplateURL: './nested.yaml' };
 
@@ -229,7 +237,7 @@ describe('ResourceExporters', () => {
 
         it('should throw when the template path is not a local file', async () => {
             vi.mocked(existsSync).mockReturnValue(false);
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { TemplateURL: './missing.yaml' };
 

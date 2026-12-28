@@ -53,6 +53,37 @@ Resources:
       Timeout: 45
 `;
 
+    const appSyncTemplate = (resourceType: string) => `
+Resources:
+  MyMapping:
+    Type: ${resourceType}
+    Properties:
+      RequestMappingTemplateS3Location: ./req.vtl
+      ResponseMappingTemplateS3Location: ./resp.vtl
+`;
+
+    const glueTemplate = (scriptLocation: string) => `
+Resources:
+  MyJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Role: GlueRole
+      Command:
+        Name: glueetl
+        ScriptLocation: ${scriptLocation}
+`;
+
+    const CODE_COMMIT_TEMPLATE = `
+Resources:
+  MyRepository:
+    Type: AWS::CodeCommit::Repository
+    Properties:
+      RepositoryName: MyRepository
+      Code:
+        BranchName: main
+        S3: ./code
+`;
+
     beforeEach(() => {
         vi.clearAllMocks();
         mockS3Service = {
@@ -84,6 +115,48 @@ Resources:
                     filePath: './code',
                 },
             ]);
+        });
+
+        it.each(['AWS::AppSync::Resolver', 'AWS::AppSync::FunctionConfiguration'])(
+            'should identify request and response mapping templates of %s',
+            (resourceType) => {
+                const exporter = new ArtifactExporter(
+                    mockS3Service,
+                    DocumentType.YAML,
+                    templatePath,
+                    appSyncTemplate(resourceType),
+                );
+
+                expect(exporter.getTemplateArtifacts()).toEqual([
+                    { resourceType, filePath: './req.vtl' },
+                    { resourceType, filePath: './resp.vtl' },
+                ]);
+            },
+        );
+
+        it.each([
+            ['AWS::Glue::Job', './code/app.py', glueTemplate('./code/app.py')],
+            ['AWS::CodeCommit::Repository', './code', CODE_COMMIT_TEMPLATE],
+        ])('should identify nested artifact property of %s', (resourceType, filePath, content) => {
+            const exporter = new ArtifactExporter(mockS3Service, DocumentType.YAML, templatePath, content);
+
+            expect(exporter.getTemplateArtifacts()).toEqual([{ resourceType, filePath }]);
+        });
+
+        it.each([
+            ['S3 URL', glueTemplate('s3://existing-bucket/job.py')],
+            ['HTTPS URL', glueTemplate('https://existing-bucket.s3.amazonaws.com/job.py')],
+            ['dynamic reference', glueTemplate("'{{resolve:ssm:/glue/script-location}}'")],
+            ['intrinsic function', glueTemplate('!Ref ScriptLocation')],
+            ['missing parent', 'Resources:\n  MyJob:\n    Type: AWS::Glue::Job\n    Properties:\n      Role: GlueRole'],
+            [
+                'null parent',
+                'Resources:\n  MyJob:\n    Type: AWS::Glue::Job\n    Properties:\n      Role: GlueRole\n      Command:',
+            ],
+        ])('should not identify a nested property without a local path: %s', (_, content) => {
+            const exporter = new ArtifactExporter(mockS3Service, DocumentType.YAML, templatePath, content);
+
+            expect(exporter.getTemplateArtifacts()).toEqual([]);
         });
     });
 
@@ -149,6 +222,71 @@ Resources:
             expect(resources.MyFunction.Properties.Description).toBe('Test serverless function');
             expect(resources.MyFunction.Properties.Timeout).toBe(60);
             expect(resources.MyFunction.Properties.MemorySize).toBe(512);
+        });
+
+        it.each(['AWS::AppSync::Resolver', 'AWS::AppSync::FunctionConfiguration'])(
+            'should update request and response mapping templates of %s to S3 URLs',
+            async (resourceType) => {
+                const exporter = new ArtifactExporter(
+                    mockS3Service,
+                    DocumentType.YAML,
+                    templatePath,
+                    appSyncTemplate(resourceType),
+                );
+
+                const result = await exporter.export('test-bucket');
+
+                expect(mockS3Service.putObject).toHaveBeenCalledTimes(2);
+                expect((result as any).Resources.MyMapping.Properties).toEqual({
+                    RequestMappingTemplateS3Location: expect.stringMatching(
+                        /^s3:\/\/test-bucket\/artifact\/req-\d+\.vtl$/,
+                    ),
+                    ResponseMappingTemplateS3Location: expect.stringMatching(
+                        /^s3:\/\/test-bucket\/artifact\/resp-\d+\.vtl$/,
+                    ),
+                });
+            },
+        );
+
+        it('should update Glue job Command.ScriptLocation to S3 URL', async () => {
+            const exporter = new ArtifactExporter(
+                mockS3Service,
+                DocumentType.YAML,
+                templatePath,
+                glueTemplate('./code/app.py'),
+            );
+
+            const result = await exporter.export('test-bucket');
+
+            expect(mockS3Service.putObject).toHaveBeenCalledWith(
+                join(FIXTURES_DIR, 'code', 'app.py'),
+                expect.stringMatching(/^s3:\/\/test-bucket\/artifact\/app-\d+\.py$/),
+            );
+            expect((result as any).Resources.MyJob.Properties).toEqual({
+                Role: 'GlueRole',
+                Command: {
+                    Name: 'glueetl',
+                    ScriptLocation: expect.stringMatching(/^s3:\/\/test-bucket\/artifact\/app-\d+\.py$/),
+                },
+            });
+        });
+
+        it('should update CodeCommit repository Code.S3 to S3 reference', async () => {
+            const exporter = new ArtifactExporter(mockS3Service, DocumentType.YAML, templatePath, CODE_COMMIT_TEMPLATE);
+
+            const result = await exporter.export('test-bucket');
+
+            expect((result as any).Resources.MyRepository.Properties).toEqual({
+                RepositoryName: 'MyRepository',
+                Code: {
+                    BranchName: 'main',
+                    S3: {
+                        Bucket: 'test-bucket',
+                        Key: expect.stringMatching(/^artifact\/.*\.zip$/),
+                        ObjectVersion: 'v123',
+                    },
+                },
+            });
         });
 
         it('should not modify existing S3 URLs', async () => {

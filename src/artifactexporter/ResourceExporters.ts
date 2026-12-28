@@ -76,6 +76,24 @@ export abstract class Resource {
 
     constructor(protected s3Service: S3Service) {}
 
+    // propertyName can be a path to a nested property, e.g. Command.ScriptLocation
+    getPropertyValue(resourcePropertyDict: Record<string, unknown>): unknown {
+        let value: unknown = resourcePropertyDict;
+        for (const key of this.propertyName.split('.')) {
+            value = (value as Record<string, unknown> | null | undefined)?.[key];
+        }
+        return value;
+    }
+
+    protected setPropertyValue(resourcePropertyDict: Record<string, unknown>, value: unknown): void {
+        const path = this.propertyName.split('.');
+        let parent = resourcePropertyDict;
+        for (const key of path.slice(0, -1)) {
+            parent = parent[key] as Record<string, unknown>;
+        }
+        parent[path[path.length - 1]] = value;
+    }
+
     async export(
         resourcePropertyDict: Record<string, unknown>,
         artifactAbsPath: string,
@@ -86,7 +104,7 @@ export abstract class Resource {
             return;
         }
 
-        const propertyValue = resourcePropertyDict[this.propertyName];
+        const propertyValue = this.getPropertyValue(resourcePropertyDict);
 
         if (!propertyValue && !this.packageNullProperty) {
             return;
@@ -99,7 +117,7 @@ export abstract class Resource {
         let tempDir: string | undefined = undefined;
         if (isLocalFile(artifactAbsPath) && !isArchiveFile(artifactAbsPath) && this.forceZip) {
             tempDir = copyToTempDir(artifactAbsPath);
-            resourcePropertyDict[this.propertyName] = tempDir;
+            this.setPropertyValue(resourcePropertyDict, tempDir);
         }
 
         try {
@@ -122,7 +140,7 @@ export abstract class Resource {
             return;
         }
 
-        const localPath = resourcePropertyDict[this.propertyName];
+        const localPath = this.getPropertyValue(resourcePropertyDict);
 
         if (typeof localPath !== 'string' || isS3Url(localPath)) {
             return;
@@ -143,8 +161,7 @@ export abstract class Resource {
 
             await this.s3Service.putObject(uploadPath, s3Url);
 
-            // eslint-disable-next-line require-atomic-updates
-            resourcePropertyDict[this.propertyName] = s3Url;
+            this.setPropertyValue(resourcePropertyDict, s3Url);
         } finally {
             if (tempZipFile && existsSync(tempZipFile)) {
                 rmSync(tempZipFile);
@@ -168,7 +185,7 @@ export abstract class ResourceWithS3UrlDict extends Resource {
             return;
         }
 
-        const localPath = resourcePropertyDict[this.propertyName];
+        const localPath = this.getPropertyValue(resourcePropertyDict);
 
         if (typeof localPath !== 'string' || isS3Url(localPath)) {
             return;
@@ -196,8 +213,7 @@ export abstract class ResourceWithS3UrlDict extends Resource {
             if (result.VersionId && this.versionProperty) {
                 s3Record[this.versionProperty] = result.VersionId;
             }
-            // eslint-disable-next-line require-atomic-updates
-            resourcePropertyDict[this.propertyName] = s3Record;
+            this.setPropertyValue(resourcePropertyDict, s3Record);
         } finally {
             if (tempZipFile && existsSync(tempZipFile)) {
                 rmSync(tempZipFile);
@@ -269,7 +285,7 @@ class CloudFormationStackResource extends Resource {
 
         // CloudFormation requires an HTTPS URL for nested-template locations (TemplateURL / Location);
         // a s3:// URI is rejected with "Domain name specified in <bucket> is not a valid S3 domain".
-        resourcePropertyDict[this.propertyName] = toHttpsPathStyleS3Url(this.s3Service.getRegion(), bucketName, key);
+        this.setPropertyValue(resourcePropertyDict, toHttpsPathStyleS3Url(this.s3Service.getRegion(), bucketName, key));
     }
 }
 
@@ -380,21 +396,24 @@ export const RESOURCES_EXPORT_LIST: Array<
     CodeCommitRepositoryS3Resource,
 ];
 
-export const RESOURCE_EXPORTER_MAP = new Map([
-    ['AWS::Serverless::Function', ServerlessFunctionResource],
-    ['AWS::Serverless::Api', ServerlessApiResource],
-    ['AWS::AppSync::GraphQLSchema', GraphQLSchemaResource],
-    ['AWS::AppSync::Resolver', AppSyncResolverRequestTemplateResource],
-    ['AWS::AppSync::FunctionConfiguration', AppSyncFunctionConfigurationRequestTemplateResource],
-    ['AWS::ApiGateway::RestApi', ApiGatewayRestApiResource],
-    ['AWS::Lambda::Function', LambdaFunctionResource],
-    ['AWS::ElasticBeanstalk::ApplicationVersion', ElasticBeanstalkApplicationVersion],
-    ['AWS::CloudFormation::Stack', CloudFormationStackResource],
-    ['AWS::Serverless::Application', ServerlessApplicationResource],
-    ['AWS::Serverless::LayerVersion', ServerlessLayerVersionResource],
-    ['AWS::Lambda::LayerVersion', LambdaLayerVersionResource],
-    ['AWS::Glue::Job', GlueJobCommandScriptLocationResource],
-    ['AWS::StepFunctions::StateMachine', StepFunctionsStateMachineDefinitionResource],
-    ['AWS::Serverless::StateMachine', ServerlessStateMachineDefinitionResource],
-    ['AWS::CodeCommit::Repository', CodeCommitRepositoryS3Resource],
+export const RESOURCE_EXPORTER_MAP = new Map<string, Array<new (s3Service: S3Service) => Resource>>([
+    ['AWS::Serverless::Function', [ServerlessFunctionResource]],
+    ['AWS::Serverless::Api', [ServerlessApiResource]],
+    ['AWS::AppSync::GraphQLSchema', [GraphQLSchemaResource]],
+    ['AWS::AppSync::Resolver', [AppSyncResolverRequestTemplateResource, AppSyncResolverResponseTemplateResource]],
+    [
+        'AWS::AppSync::FunctionConfiguration',
+        [AppSyncFunctionConfigurationRequestTemplateResource, AppSyncFunctionConfigurationResponseTemplateResource],
+    ],
+    ['AWS::ApiGateway::RestApi', [ApiGatewayRestApiResource]],
+    ['AWS::Lambda::Function', [LambdaFunctionResource]],
+    ['AWS::ElasticBeanstalk::ApplicationVersion', [ElasticBeanstalkApplicationVersion]],
+    ['AWS::CloudFormation::Stack', [CloudFormationStackResource]],
+    ['AWS::Serverless::Application', [ServerlessApplicationResource]],
+    ['AWS::Serverless::LayerVersion', [ServerlessLayerVersionResource]],
+    ['AWS::Lambda::LayerVersion', [LambdaLayerVersionResource]],
+    ['AWS::Glue::Job', [GlueJobCommandScriptLocationResource]],
+    ['AWS::StepFunctions::StateMachine', [StepFunctionsStateMachineDefinitionResource]],
+    ['AWS::Serverless::StateMachine', [ServerlessStateMachineDefinitionResource]],
+    ['AWS::CodeCommit::Repository', [CodeCommitRepositoryS3Resource]],
 ]);
