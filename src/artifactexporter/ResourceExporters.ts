@@ -11,7 +11,13 @@ import { toHttpsPathStyleS3Url } from '../utils/S3Url';
 import { ArtifactExporter } from './ArtifactExporter';
 
 export function isS3Url(url: string): boolean {
-    return /^s3:\/\/[^/]+\/.+/i.test(url);
+    const prefix = 's3://';
+    if (!url.toLowerCase().startsWith(prefix)) {
+        return false;
+    }
+
+    const keySeparator = url.indexOf('/', prefix.length);
+    return keySeparator > prefix.length && keySeparator < url.length - 1;
 }
 
 export function isLocalFile(filePath: string): boolean {

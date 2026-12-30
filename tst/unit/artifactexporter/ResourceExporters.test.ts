@@ -80,12 +80,14 @@ describe('ResourceExporters', () => {
     describe('isS3Url', () => {
         it('should return true for valid S3 URLs', () => {
             expect(isS3Url('s3://bucket/key')).toBe(true);
-            expect(isS3Url('s3://my-bucket/folder/file.txt')).toBe(true);
+            expect(isS3Url('S3://my-bucket/folder/file.txt')).toBe(true);
         });
 
         it('should return false for invalid S3 URLs', () => {
             expect(isS3Url('https://example.com')).toBe(false);
             expect(isS3Url('s3://bucket')).toBe(false);
+            expect(isS3Url('s3://bucket/')).toBe(false);
+            expect(isS3Url('s3:///key')).toBe(false);
             expect(isS3Url('bucket/key')).toBe(false);
             expect(isS3Url('')).toBe(false);
         });

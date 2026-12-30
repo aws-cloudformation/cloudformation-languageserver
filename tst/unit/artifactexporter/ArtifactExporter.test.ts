@@ -135,7 +135,7 @@ Resources:
         );
 
         it.each([
-            ['AWS::Glue::Job', './code/app.py', glueTemplate('./code/app.py')],
+            ['AWS::Glue::Job', './Scripts/Job.py', glueTemplate('./Scripts/Job.py')],
             ['AWS::CodeCommit::Repository', './code', CODE_COMMIT_TEMPLATE],
         ])('should identify nested artifact property of %s', (resourceType, filePath, content) => {
             const exporter = new ArtifactExporter(mockS3Service, DocumentType.YAML, templatePath, content);
