@@ -1,7 +1,7 @@
 import { existsSync, statSync, copyFileSync, rmSync } from 'fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    isS3Url,
+    isLocalArtifactPath,
     isLocalFile,
     RESOURCES_EXPORT_LIST,
     RESOURCE_EXPORTER_MAP,
@@ -77,19 +77,16 @@ describe('ResourceExporters', () => {
         } as any;
     });
 
-    describe('isS3Url', () => {
-        it('should return true for valid S3 URLs', () => {
-            expect(isS3Url('s3://bucket/key')).toBe(true);
-            expect(isS3Url('S3://my-bucket/folder/file.txt')).toBe(true);
+    describe('isLocalArtifactPath', () => {
+        it('should recognize S3 locations by their scheme alone', () => {
+            expect(isLocalArtifactPath('s3://bucket/key')).toBe(false);
+            expect(isLocalArtifactPath('S3://bucket')).toBe(false);
+            expect(isLocalArtifactPath('s3://bucket/')).toBe(false);
+            expect(isLocalArtifactPath('s3:///key')).toBe(false);
         });
 
-        it('should return false for invalid S3 URLs', () => {
-            expect(isS3Url('https://example.com')).toBe(false);
-            expect(isS3Url('s3://bucket')).toBe(false);
-            expect(isS3Url('s3://bucket/')).toBe(false);
-            expect(isS3Url('s3:///key')).toBe(false);
-            expect(isS3Url('bucket/key')).toBe(false);
-            expect(isS3Url('')).toBe(false);
+        it('should recognize a local path with no scheme', () => {
+            expect(isLocalArtifactPath('bucket/key')).toBe(true);
         });
     });
 

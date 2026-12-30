@@ -7,7 +7,7 @@ import { parseDocumentContent } from '../document/DocumentUtils';
 import { S3Service } from '../services/S3Service';
 import { Artifact } from '../stacks/actions/StackActionRequestType';
 import { Measure } from '../telemetry/TelemetryDecorator';
-import { isS3Url, Resource, RESOURCE_EXPORTER_MAP } from './ResourceExporters';
+import { isLocalArtifactPath, Resource, RESOURCE_EXPORTER_MAP } from './ResourceExporters';
 
 export type ArtifactWithProperty = {
     resourceType: string;
@@ -15,18 +15,6 @@ export type ArtifactWithProperty = {
     exporter: Resource;
     localFilePath: string;
 };
-
-// Remote URLs and dynamic references (e.g. {{resolve:ssm:/script/location}}) are not local paths
-function isLocalPath(value: string): boolean {
-    const lowercaseValue = value.toLowerCase();
-    return (
-        value.trim().length > 0 &&
-        !isS3Url(value) &&
-        !lowercaseValue.startsWith('http://') &&
-        !lowercaseValue.startsWith('https://') &&
-        !value.startsWith('{{resolve:')
-    );
-}
 
 export class ArtifactExporter {
     private readonly templateDict: unknown;
@@ -77,8 +65,7 @@ export class ArtifactExporter {
                     const exporter = new ExporterClass(this.s3Service);
                     const localFilePath = exporter.getPropertyValue(properties);
 
-                    // Only local paths are artifacts, other locations don't need to be uploaded
-                    if (typeof localFilePath === 'string' && isLocalPath(localFilePath)) {
+                    if (isLocalArtifactPath(localFilePath)) {
                         if (!artifactMap[resourceType]) {
                             artifactMap[resourceType] = [];
                         }

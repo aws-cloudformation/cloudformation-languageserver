@@ -10,14 +10,18 @@ import { readFileIfExists } from '../utils/File';
 import { toHttpsPathStyleS3Url } from '../utils/S3Url';
 import { ArtifactExporter } from './ArtifactExporter';
 
-export function isS3Url(url: string): boolean {
-    const prefix = 's3://';
-    if (!url.toLowerCase().startsWith(prefix)) {
+export function isLocalArtifactPath(value: unknown): value is string {
+    if (typeof value !== 'string' || value.trim().length === 0) {
         return false;
     }
 
-    const keySeparator = url.indexOf('/', prefix.length);
-    return keySeparator > prefix.length && keySeparator < url.length - 1;
+    const lowercaseValue = value.toLowerCase();
+    return (
+        !lowercaseValue.startsWith('s3://') &&
+        !lowercaseValue.startsWith('http://') &&
+        !lowercaseValue.startsWith('https://') &&
+        !value.startsWith('{{resolve:')
+    );
 }
 
 export function isLocalFile(filePath: string): boolean {
@@ -148,7 +152,7 @@ export abstract class Resource {
 
         const localPath = this.getPropertyValue(resourcePropertyDict);
 
-        if (typeof localPath !== 'string' || isS3Url(localPath)) {
+        if (!isLocalArtifactPath(localPath)) {
             return;
         }
 
@@ -193,7 +197,7 @@ export abstract class ResourceWithS3UrlDict extends Resource {
 
         const localPath = this.getPropertyValue(resourcePropertyDict);
 
-        if (typeof localPath !== 'string' || isS3Url(localPath)) {
+        if (!isLocalArtifactPath(localPath)) {
             return;
         }
 
