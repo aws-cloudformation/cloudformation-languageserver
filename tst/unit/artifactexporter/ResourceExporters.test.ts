@@ -71,7 +71,7 @@ describe('ResourceExporters', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockS3Service = {
-            putObject: vi.fn().mockResolvedValue({ VersionId: 'version123' }),
+            putObjectFromFile: vi.fn().mockResolvedValue({ VersionId: 'version123' }),
             putObjectContent: vi.fn().mockResolvedValue({}),
             getRegion: vi.fn().mockReturnValue('us-east-1'),
         } as any;
@@ -254,7 +254,7 @@ describe('ResourceExporters', () => {
 
             await resource.export(null as any, './src/handler.js', 'test-bucket', 'prefix/');
 
-            expect(mockS3Service.putObject).not.toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).not.toHaveBeenCalled();
         });
 
         it('should handle archive files correctly', async () => {
@@ -267,7 +267,7 @@ describe('ResourceExporters', () => {
 
             await resource.export(resourceDict, './code.zip', 'test-bucket', 'prefix/');
 
-            expect(mockS3Service.putObject).toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalled();
         });
 
         it('should handle non-archive files with forceZip', async () => {
@@ -289,7 +289,7 @@ describe('ResourceExporters', () => {
             await resource.export(resourceDict, './handler.js', 'test-bucket', 'prefix/');
 
             expect(vi.mocked(copyFileSync)).toHaveBeenCalled();
-            expect(mockS3Service.putObject).toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalled();
         });
 
         it('should handle directory zipping', async () => {
@@ -302,7 +302,7 @@ describe('ResourceExporters', () => {
 
             await resource.export(resourceDict, './src/folder', 'test-bucket', 'prefix/');
 
-            expect(mockS3Service.putObject).toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalled();
         });
     });
 });

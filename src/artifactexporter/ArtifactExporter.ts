@@ -19,10 +19,7 @@ export type ArtifactWithProperty = {
 // Remote URLs and dynamic references (e.g. {{resolve:ssm:/script/location}}) are not local paths
 function isLocalPath(value: string): boolean {
     return (
-        !isS3Url(value) &&
-        !value.startsWith('http://') &&
-        !value.startsWith('https://') &&
-        !value.startsWith('{{resolve:')
+        value.trim().length > 0 && !isS3Url(value) && !/^https?:\/\//i.test(value) && !value.startsWith('{{resolve:')
     );
 }
 

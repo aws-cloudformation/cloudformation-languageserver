@@ -43,7 +43,7 @@ describe('ValidationWorkflow', () => {
             $metadata: {},
         });
         mockComponents.s3Service.putObjectContent.resolves({ ETag: '"test-etag"', $metadata: {} });
-        mockComponents.s3Service.putObject.resolves({ VersionId: 'v1', $metadata: {} });
+        mockComponents.s3Service.putObjectFromFile.resolves({ VersionId: 'v1', $metadata: {} });
         mockComponents.s3Service.getHeadObject.resolves({ ETag: '"test-etag"', $metadata: {} });
 
         const mockFeatureFlag = { isEnabled: () => false } as any;
@@ -152,7 +152,7 @@ describe('ValidationWorkflow', () => {
             $metadata: {},
         });
         mockComponents.s3Service.putObjectContent.resolves({ ETag: '"artifact-etag"', $metadata: {} });
-        mockComponents.s3Service.putObject.resolves({ VersionId: 'v1', $metadata: {} });
+        mockComponents.s3Service.putObjectFromFile.resolves({ VersionId: 'v1', $metadata: {} });
         mockComponents.s3Service.getHeadObject.resolves({ ETag: '"artifact-etag"', $metadata: {} });
 
         const params: CreateValidationParams = {
@@ -168,7 +168,7 @@ describe('ValidationWorkflow', () => {
         await validationWorkflow.start(params);
         await new Promise((resolve) => setTimeout(resolve, 25));
 
-        expect(mockComponents.s3Service.putObject.called).toBe(true);
+        expect(mockComponents.s3Service.putObjectFromFile.called).toBe(true);
         expect(mockComponents.s3Service.putObjectContent.called).toBe(false);
         expect(mockComponents.s3Service.getHeadObject.called).toBe(false);
         expect(mockComponents.cfnService.createChangeSet.called).toBe(true);

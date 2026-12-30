@@ -88,7 +88,7 @@ Resources:
         vi.clearAllMocks();
         mockS3Service = {
             putObjectContent: vi.fn(),
-            putObject: vi.fn().mockResolvedValue({ VersionId: 'v123' }),
+            putObjectFromFile: vi.fn().mockResolvedValue({ VersionId: 'v123' }),
         } as any;
     });
 
@@ -187,9 +187,10 @@ Resources:
 
             const result = await exporter.export('test-bucket');
 
-            expect(mockS3Service.putObject).toHaveBeenCalledWith(
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalledWith(
                 expect.stringMatching(/\.zip$/),
-                expect.stringMatching(/^s3:\/\/test-bucket\/artifact\/.*\.zip$/),
+                'test-bucket',
+                expect.stringMatching(/^artifact\/.*\.zip$/),
             );
 
             const resources = (result as any).Resources;
@@ -210,9 +211,10 @@ Resources:
 
             const result = await exporter.export('my-bucket');
 
-            expect(mockS3Service.putObject).toHaveBeenCalledWith(
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalledWith(
                 expect.stringMatching(/\.zip$/),
-                expect.stringMatching(/^s3:\/\/my-bucket\/artifact\/.*\.zip$/),
+                'my-bucket',
+                expect.stringMatching(/^artifact\/.*\.zip$/),
             );
 
             const resources = (result as any).Resources;
@@ -236,7 +238,7 @@ Resources:
 
                 const result = await exporter.export('test-bucket');
 
-                expect(mockS3Service.putObject).toHaveBeenCalledTimes(2);
+                expect(mockS3Service.putObjectFromFile).toHaveBeenCalledTimes(2);
                 expect((result as any).Resources.MyMapping.Properties).toEqual({
                     RequestMappingTemplateS3Location: expect.stringMatching(
                         /^s3:\/\/test-bucket\/artifact\/req-\d+\.vtl$/,
@@ -258,9 +260,10 @@ Resources:
 
             const result = await exporter.export('test-bucket');
 
-            expect(mockS3Service.putObject).toHaveBeenCalledWith(
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalledWith(
                 join(FIXTURES_DIR, 'code', 'app.py'),
-                expect.stringMatching(/^s3:\/\/test-bucket\/artifact\/app-\d+\.py$/),
+                'test-bucket',
+                expect.stringMatching(/^artifact\/app-\d+\.py$/),
             );
             expect((result as any).Resources.MyJob.Properties).toEqual({
                 Role: 'GlueRole',
@@ -289,6 +292,20 @@ Resources:
             });
         });
 
+        it.each(['', ' ', 'S3://bucket/job.py', 'HtTp://example.com/job.py', 'HTTPS://example.com/job.py'])(
+            'should leave Glue script location %j out of the local artifacts and the upload',
+            async (scriptLocation) => {
+                const content = glueTemplate(JSON.stringify(scriptLocation));
+                const exporter = new ArtifactExporter(mockS3Service, DocumentType.YAML, templatePath, content);
+
+                expect(exporter.getTemplateArtifacts()).toEqual([]);
+                expect(await exporter.export('test-bucket')).toMatchObject({
+                    Resources: { MyJob: { Properties: { Command: { ScriptLocation: scriptLocation } } } },
+                });
+                expect(mockS3Service.putObjectFromFile).not.toHaveBeenCalled();
+            },
+        );
+
         it('should not modify existing S3 URLs', async () => {
             const exporter = new ArtifactExporter(mockS3Service, DocumentType.YAML, templatePath, S3_URL_TEMPLATE);
 
@@ -300,7 +317,7 @@ Resources:
             expect(resources.MyFunction.Properties.Handler).toBe('index.handler');
             expect(resources.MyFunction.Properties.FunctionName).toBe('ExistingFunction');
             expect(resources.MyFunction.Properties.Timeout).toBe(45);
-            expect(mockS3Service.putObject).not.toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).not.toHaveBeenCalled();
         });
     });
 });

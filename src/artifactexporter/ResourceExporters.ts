@@ -11,7 +11,7 @@ import { toHttpsPathStyleS3Url } from '../utils/S3Url';
 import { ArtifactExporter } from './ArtifactExporter';
 
 export function isS3Url(url: string): boolean {
-    return /^s3:\/\/[^/]+\/.+/.test(url);
+    return /^s3:\/\/[^/]+\/.+/i.test(url);
 }
 
 export function isLocalFile(filePath: string): boolean {
@@ -159,7 +159,7 @@ export abstract class Resource {
             const key = getS3Key(s3KeyPrefix, uploadPath);
             const s3Url = `s3://${bucketName}/${key}`;
 
-            await this.s3Service.putObject(uploadPath, s3Url);
+            await this.s3Service.putObjectFromFile(uploadPath, bucketName, key);
 
             this.setPropertyValue(resourcePropertyDict, s3Url);
         } finally {
@@ -202,9 +202,7 @@ export abstract class ResourceWithS3UrlDict extends Resource {
 
         try {
             const key = getS3Key(s3KeyPrefix, uploadPath);
-            const s3Url = `s3://${bucketName}/${key}`;
-
-            const result = await this.s3Service.putObject(uploadPath, s3Url);
+            const result = await this.s3Service.putObjectFromFile(uploadPath, bucketName, key);
 
             const s3Record: Record<string, string> = {
                 [this.bucketNameProperty]: bucketName,

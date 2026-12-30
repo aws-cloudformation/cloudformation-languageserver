@@ -204,13 +204,14 @@ export class S3Service {
 
     async putObject(localFilePath: string, s3Url: string) {
         const url = new URL(s3Url);
-        const bucket = url.hostname;
-        const key = url.pathname.slice(1);
+        return await this.putObjectFromFile(localFilePath, url.hostname, url.pathname.slice(1));
+    }
 
+    async putObjectFromFile(localFilePath: string, bucketName: string, key: string) {
         const filePath = localFilePath.startsWith('file://') ? fileURLToPath(localFilePath) : localFilePath;
 
         const body = readFileSync(filePath);
 
-        return await this.putObjectContent(body, bucket, key);
+        return await this.putObjectContent(body, bucketName, key);
     }
 }
