@@ -46,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node-version: [18, 20, 22, 24]
+        node-version: ['18.15.0', 20, 22, 24]
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ fromJSON(needs.check-release.outputs.timeout) }}
     steps:
@@ -61,11 +61,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SERVER_NODE_VERSION: ${{ matrix.node-version }}
         run: |
           TAG="${{ inputs.tag }}"
           case "${{ matrix.os }}" in
             ubuntu-latest)
-              if [[ "${{ matrix.node-version }}" == "18" ]]; then
+              if [[ "$SERVER_NODE_VERSION" == 18.* ]]; then
                 PATTERN="*linuxglib2.28*x64*node18*.zip"
               else
                 PATTERN="*-linux-x64*node24*.zip"
@@ -78,18 +79,20 @@ jobs:
 
       - name: Extract standalone bundle
         shell: bash
+        env:
+          STANDALONE_DIR: ${{ runner.temp }}/standalone
         run: |
-          mkdir -p standalone
+          mkdir -p "$STANDALONE_DIR"
           if command -v unzip >/dev/null 2>&1; then
-            unzip -o ./*.zip -d standalone
+            unzip -o ./*.zip -d "$STANDALONE_DIR"
           elif command -v 7z >/dev/null 2>&1; then
-            7z x ./*.zip -ostandalone -y
+            7z x ./*.zip -o"$STANDALONE_DIR" -y
           else
             echo "::error::No ZIP extraction tool is available."
             exit 1
           fi
           if [[ "${{ matrix.os }}" != "windows-latest" ]]; then
-            chmod +x standalone/cfn-lsp-server-standalone.js
+            chmod +x "$STANDALONE_DIR/cfn-lsp-server-standalone.js"
           fi
 
       - name: Install dependencies
@@ -98,7 +101,7 @@ jobs:
       - name: Run long-running stability tests
         env:
           STABILITY_TEST_DURATION: ${{ needs.check-release.outputs.duration }}
-          STANDALONE_PATH: ./standalone/cfn-lsp-server-standalone.js
+          STANDALONE_PATH: ${{ runner.temp }}/standalone/cfn-lsp-server-standalone.js
         run: npm run test:stability
 
       - name: Upload test results

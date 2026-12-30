@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -95,6 +95,20 @@ describe('getLocalSchemas', () => {
         const result = await getLocalSchemas([root]);
 
         expect(result.has('Custom::C')).toBe(true);
+    });
+
+    it('should discover schemas through a linked directory containing a link back to its parent', async () => {
+        const registry = join(root, 'registry');
+        const target = join(root, 'target');
+        mkdirSync(registry);
+        mkdirSync(target);
+        writeFileSync(join(target, 'schema.json'), schema('Custom::Linked'));
+        symlinkSync(target, join(registry, 'linked'), 'junction');
+        symlinkSync(registry, join(target, 'back'), 'junction');
+
+        const result = await getLocalSchemas([registry]);
+
+        expect([...result.keys()]).toEqual(['Custom::Linked']);
     });
 
     it('should ignore non-json files', async () => {

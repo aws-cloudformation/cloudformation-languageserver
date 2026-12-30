@@ -1,8 +1,9 @@
 import { randomUUID as v4 } from 'crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
-import { rename } from 'fs/promises';
+import { readdir, rename } from 'fs/promises';
 import { join } from 'path';
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach, afterEach } from 'vitest';
+import { LoggerFactory } from '../../../src/telemetry/LoggerFactory';
 import {
     asyncDirSync,
     asyncFileSync,
@@ -21,7 +22,7 @@ const { rename: realRename } = await vi.hoisted(async () => await import('fs/pro
 
 vi.mock('fs/promises', async (importOriginal) => {
     const actual = await importOriginal<typeof import('fs/promises')>();
-    return { ...actual, rename: vi.fn(actual.rename) };
+    return { ...actual, readdir: vi.fn(actual.readdir), rename: vi.fn(actual.rename) };
 });
 
 describe('File', () => {
@@ -42,6 +43,47 @@ describe('File', () => {
 
     afterAll(() => {
         rmSync(testDir, { recursive: true, force: true });
+    });
+
+    describe('readdirRecursive', () => {
+        const registry = join(testDir, 'registry');
+        const nestedFile = join('nested', 'schema.json');
+
+        beforeAll(() => {
+            mkdirSync(join(registry, 'nested'), { recursive: true });
+            writeFileSync(join(registry, nestedFile), '{}');
+            // File selects its implementation on import and expects the logger initialized by the test setup.
+            vi.doMock('../../../src/telemetry/LoggerFactory', () => ({ LoggerFactory }));
+        });
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        afterAll(() => {
+            vi.doUnmock('../../../src/telemetry/LoggerFactory');
+            vi.resetModules();
+        });
+
+        it.each([
+            ['18.15.0', false],
+            ['18.16.1', false],
+            ['18.17.0', true],
+            ['19.9.0', false],
+            ['20.0.0', false],
+            ['20.1.0', true],
+            ['24.19.0', true],
+        ] as const)('returns nested paths on Node %s (native recursion: %s)', async (version, native) => {
+            vi.stubGlobal('process', { ...process, versions: { ...process.versions, node: version } });
+            vi.resetModules();
+            const { readdirRecursive } = await import('../../../src/utils/File');
+            vi.mocked(readdir).mockClear();
+
+            const entries = await readdirRecursive(registry);
+
+            expect(entries.toSorted()).toEqual(['nested', nestedFile]);
+            expect(readdir).toHaveBeenCalledWith(registry, native ? { recursive: true } : { withFileTypes: true });
+        });
     });
 
     describe('readFileIfExists', () => {
