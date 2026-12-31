@@ -7,7 +7,7 @@ import { dump } from 'js-yaml';
 import { detectDocumentType } from '../document/DocumentUtils';
 import { S3Service } from '../services/S3Service';
 import { readFileIfExists } from '../utils/File';
-import { toHttpsPathStyleS3Url } from '../utils/S3Url';
+import { toHttpsPathStyleS3Url, toS3Uri } from '../utils/S3Url';
 import { ArtifactExporter } from './ArtifactExporter';
 
 export function isLocalArtifactPath(value: unknown): value is string {
@@ -167,7 +167,7 @@ export abstract class Resource {
 
         try {
             const key = getS3Key(s3KeyPrefix, uploadPath);
-            const s3Url = `s3://${bucketName}/${key}`;
+            const s3Url = toS3Uri(bucketName, key);
 
             await this.s3Service.putObjectFromFile(uploadPath, bucketName, key);
 

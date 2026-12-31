@@ -182,6 +182,24 @@ describe('ResourceExporters', () => {
         });
     });
 
+    describe('Resource', () => {
+        it('encodes URI-significant key characters without changing the uploaded key', async () => {
+            vi.spyOn(Date, 'now').mockReturnValue(123);
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::Serverless::Function')!;
+            const resource = new ResourceClass(mockS3Service);
+            const resourceDict: Record<string, unknown> = { CodeUri: './code.zip' };
+
+            await resource.doExport(resourceDict, '/abs/code.zip', 'test-bucket', 'release files/#1%20');
+
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalledWith(
+                '/abs/code.zip',
+                'test-bucket',
+                'release files/#1%20/artifact/code-123.zip',
+            );
+            expect(resourceDict.CodeUri).toBe('s3://test-bucket/release%20files/%231%2520/artifact/code-123.zip');
+        });
+    });
+
     describe('CloudFormationStackResource', () => {
         // Regression test for https://github.com/aws-cloudformation/cloudformation-languageserver/issues/624:
         // nested-stack TemplateURL must be an HTTPS URL, not an s3:// URI, otherwise CloudFormation
