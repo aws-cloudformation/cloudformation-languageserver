@@ -48,6 +48,7 @@ describe('File', () => {
     describe('readdirRecursive', () => {
         const registry = join(testDir, 'registry');
         const nestedFile = join('nested', 'schema.json');
+        const nodeVersion = process.versions.node;
 
         beforeAll(() => {
             mkdirSync(join(registry, 'nested'), { recursive: true });
@@ -57,7 +58,7 @@ describe('File', () => {
         });
 
         afterEach(() => {
-            vi.unstubAllGlobals();
+            Object.defineProperty(process.versions, 'node', { value: nodeVersion });
         });
 
         afterAll(() => {
@@ -74,7 +75,7 @@ describe('File', () => {
             ['20.1.0', true],
             ['24.19.0', true],
         ] as const)('returns nested paths on Node %s (native recursion: %s)', async (version, native) => {
-            vi.stubGlobal('process', { ...process, versions: { ...process.versions, node: version } });
+            Object.defineProperty(process.versions, 'node', { value: version });
             vi.resetModules();
             const { readdirRecursive } = await import('../../../src/utils/File');
             vi.mocked(readdir).mockClear();
