@@ -2,6 +2,15 @@ import { AwsRegion } from './Region';
 
 const CHINA_REGIONS: ReadonlySet<string> = new Set([AwsRegion.CN_NORTH_1, AwsRegion.CN_NORTHWEST_1]);
 
+/** Builds an S3 URI whose path resolves to the exact object key. */
+export function toS3Uri(bucketName: string, key: string): string {
+    const encodedKey = key
+        .split('/')
+        .map((segment) => encodeURIComponent(segment))
+        .join('/');
+    return `s3://${bucketName}/${encodedKey}`;
+}
+
 /**
  * Builds an HTTPS path-style S3 URL for an uploaded object.
  *

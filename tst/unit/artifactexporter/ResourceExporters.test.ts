@@ -1,7 +1,7 @@
 import { existsSync, statSync, copyFileSync, rmSync } from 'fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    isS3Url,
+    isLocalArtifactPath,
     isLocalFile,
     RESOURCES_EXPORT_LIST,
     RESOURCE_EXPORTER_MAP,
@@ -71,23 +71,22 @@ describe('ResourceExporters', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockS3Service = {
-            putObject: vi.fn().mockResolvedValue({ VersionId: 'version123' }),
+            putObjectFromFile: vi.fn().mockResolvedValue({ VersionId: 'version123' }),
             putObjectContent: vi.fn().mockResolvedValue({}),
             getRegion: vi.fn().mockReturnValue('us-east-1'),
         } as any;
     });
 
-    describe('isS3Url', () => {
-        it('should return true for valid S3 URLs', () => {
-            expect(isS3Url('s3://bucket/key')).toBe(true);
-            expect(isS3Url('s3://my-bucket/folder/file.txt')).toBe(true);
+    describe('isLocalArtifactPath', () => {
+        it('should recognize S3 locations by their scheme alone', () => {
+            expect(isLocalArtifactPath('s3://bucket/key')).toBe(false);
+            expect(isLocalArtifactPath('S3://bucket')).toBe(false);
+            expect(isLocalArtifactPath('s3://bucket/')).toBe(false);
+            expect(isLocalArtifactPath('s3:///key')).toBe(false);
         });
 
-        it('should return false for invalid S3 URLs', () => {
-            expect(isS3Url('https://example.com')).toBe(false);
-            expect(isS3Url('s3://bucket')).toBe(false);
-            expect(isS3Url('bucket/key')).toBe(false);
-            expect(isS3Url('')).toBe(false);
+        it('should recognize a local path with no scheme', () => {
+            expect(isLocalArtifactPath('bucket/key')).toBe(true);
         });
     });
 
@@ -167,11 +166,37 @@ describe('ResourceExporters', () => {
         });
 
         it('should instantiate resources from map correctly', () => {
-            for (const [resourceType, ResourceClass] of RESOURCE_EXPORTER_MAP) {
-                const resource = new ResourceClass(mockS3Service);
-                expect(resource.resourceType).toBe(resourceType);
-                expect(resource.propertyName).toBeDefined();
+            for (const [resourceType, resourceClasses] of RESOURCE_EXPORTER_MAP) {
+                for (const ResourceClass of resourceClasses) {
+                    const resource = new ResourceClass(mockS3Service);
+                    expect(resource.resourceType).toBe(resourceType);
+                    expect(resource.propertyName).toBeDefined();
+                }
             }
+        });
+
+        it('should contain every exporter from RESOURCES_EXPORT_LIST', () => {
+            const mappedClasses = [...RESOURCE_EXPORTER_MAP.values()].flat();
+
+            expect(new Set(mappedClasses)).toEqual(new Set(RESOURCES_EXPORT_LIST));
+        });
+    });
+
+    describe('Resource', () => {
+        it('encodes URI-significant key characters without changing the uploaded key', async () => {
+            vi.spyOn(Date, 'now').mockReturnValue(123);
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::Serverless::Function')!;
+            const resource = new ResourceClass(mockS3Service);
+            const resourceDict: Record<string, unknown> = { CodeUri: './code.zip' };
+
+            await resource.doExport(resourceDict, '/abs/code.zip', 'test-bucket', 'release files/#1%20');
+
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalledWith(
+                '/abs/code.zip',
+                'test-bucket',
+                'release files/#1%20/artifact/code-123.zip',
+            );
+            expect(resourceDict.CodeUri).toBe('s3://test-bucket/release%20files/%231%2520/artifact/code-123.zip');
         });
     });
 
@@ -185,7 +210,7 @@ describe('ResourceExporters', () => {
         });
 
         it('should set TemplateURL to an HTTPS path-style S3 URL, not an s3:// URI', async () => {
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { TemplateURL: './nested.yaml' };
 
@@ -205,7 +230,7 @@ describe('ResourceExporters', () => {
         });
 
         it('should set Serverless::Application Location to an HTTPS URL', async () => {
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::Serverless::Application')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::Serverless::Application')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { Location: './app.yaml' };
 
@@ -218,7 +243,7 @@ describe('ResourceExporters', () => {
 
         it('should use the china endpoint suffix for cn regions', async () => {
             vi.mocked(mockS3Service.getRegion).mockReturnValue('cn-north-1');
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { TemplateURL: './nested.yaml' };
 
@@ -229,7 +254,7 @@ describe('ResourceExporters', () => {
 
         it('should throw when the template path is not a local file', async () => {
             vi.mocked(existsSync).mockReturnValue(false);
-            const ResourceClass = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
+            const [ResourceClass] = RESOURCE_EXPORTER_MAP.get('AWS::CloudFormation::Stack')!;
             const resource = new ResourceClass(mockS3Service);
             const resourceDict: Record<string, unknown> = { TemplateURL: './missing.yaml' };
 
@@ -246,7 +271,7 @@ describe('ResourceExporters', () => {
 
             await resource.export(null as any, './src/handler.js', 'test-bucket', 'prefix/');
 
-            expect(mockS3Service.putObject).not.toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).not.toHaveBeenCalled();
         });
 
         it('should handle archive files correctly', async () => {
@@ -259,7 +284,7 @@ describe('ResourceExporters', () => {
 
             await resource.export(resourceDict, './code.zip', 'test-bucket', 'prefix/');
 
-            expect(mockS3Service.putObject).toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalled();
         });
 
         it('should handle non-archive files with forceZip', async () => {
@@ -281,7 +306,7 @@ describe('ResourceExporters', () => {
             await resource.export(resourceDict, './handler.js', 'test-bucket', 'prefix/');
 
             expect(vi.mocked(copyFileSync)).toHaveBeenCalled();
-            expect(mockS3Service.putObject).toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalled();
         });
 
         it('should handle directory zipping', async () => {
@@ -294,7 +319,7 @@ describe('ResourceExporters', () => {
 
             await resource.export(resourceDict, './src/folder', 'test-bucket', 'prefix/');
 
-            expect(mockS3Service.putObject).toHaveBeenCalled();
+            expect(mockS3Service.putObjectFromFile).toHaveBeenCalled();
         });
     });
 });

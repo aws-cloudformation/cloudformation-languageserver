@@ -7,12 +7,12 @@ import { parseDocumentContent } from '../document/DocumentUtils';
 import { S3Service } from '../services/S3Service';
 import { Artifact } from '../stacks/actions/StackActionRequestType';
 import { Measure } from '../telemetry/TelemetryDecorator';
-import { isS3Url, RESOURCE_EXPORTER_MAP } from './ResourceExporters';
+import { isLocalArtifactPath, Resource, RESOURCE_EXPORTER_MAP } from './ResourceExporters';
 
 export type ArtifactWithProperty = {
     resourceType: string;
     resourcePropertyDict: Record<string, unknown>;
-    propertyName: string;
+    exporter: Resource;
     localFilePath: string;
 };
 
@@ -55,26 +55,27 @@ export class ArtifactExporter {
             const resource = resourceObj as Record<string, unknown>;
             const resourceType = resource.Type as string;
 
-            // Get the exporter class from the map
-            const ExporterClass = RESOURCE_EXPORTER_MAP.get(resourceType);
-            if (!ExporterClass) continue;
+            // A resource type can have more than one property that references an artifact
+            const exporterClasses = RESOURCE_EXPORTER_MAP.get(resourceType);
+            if (!exporterClasses) continue;
 
             const properties = resource.Properties as Record<string, unknown> | undefined;
             if (properties) {
-                const exporter = new ExporterClass(this.s3Service);
-                const propertyName = exporter.propertyName;
-                const localFilePath = properties[propertyName];
+                for (const ExporterClass of exporterClasses) {
+                    const exporter = new ExporterClass(this.s3Service);
+                    const localFilePath = exporter.getPropertyValue(properties);
 
-                if (typeof localFilePath === 'string') {
-                    if (!artifactMap[resourceType]) {
-                        artifactMap[resourceType] = [];
+                    if (isLocalArtifactPath(localFilePath)) {
+                        if (!artifactMap[resourceType]) {
+                            artifactMap[resourceType] = [];
+                        }
+                        artifactMap[resourceType].push({
+                            resourceType,
+                            resourcePropertyDict: properties,
+                            exporter,
+                            localFilePath,
+                        });
                     }
-                    artifactMap[resourceType].push({
-                        resourceType,
-                        resourcePropertyDict: properties,
-                        propertyName,
-                        localFilePath,
-                    });
                 }
             }
         }
@@ -139,29 +140,15 @@ export class ArtifactExporter {
     private async exportResources(bucketName: string, s3KeyPrefix: string): Promise<void> {
         const artifactMap = this.getResourceMapWithArtifact();
 
-        for (const [resourceType, artifacts] of Object.entries(artifactMap)) {
-            const ExporterClass = RESOURCE_EXPORTER_MAP.get(resourceType);
-
-            if (ExporterClass) {
-                for (const artifact of artifacts) {
-                    if (
-                        isS3Url(artifact.localFilePath) ||
-                        artifact.localFilePath.startsWith('http://') ||
-                        artifact.localFilePath.startsWith('https://')
-                    ) {
-                        // if filepath is not local path, skip uploading
-                        continue;
-                    }
-
-                    const exporter = new ExporterClass(this.s3Service);
-                    const templateUri = this.templateUri;
-                    const templatePath = templateUri.startsWith('file:') ? fileURLToPath(templateUri) : templateUri;
-                    const templateDir = dirname(templatePath);
-                    const artifactAbsPath = isAbsolute(artifact.localFilePath)
-                        ? artifact.localFilePath
-                        : resolve(templateDir, artifact.localFilePath);
-                    await exporter.export(artifact.resourcePropertyDict, artifactAbsPath, bucketName, s3KeyPrefix);
-                }
+        for (const artifacts of Object.values(artifactMap)) {
+            for (const artifact of artifacts) {
+                const templateUri = this.templateUri;
+                const templatePath = templateUri.startsWith('file:') ? fileURLToPath(templateUri) : templateUri;
+                const templateDir = dirname(templatePath);
+                const artifactAbsPath = isAbsolute(artifact.localFilePath)
+                    ? artifact.localFilePath
+                    : resolve(templateDir, artifact.localFilePath);
+                await artifact.exporter.export(artifact.resourcePropertyDict, artifactAbsPath, bucketName, s3KeyPrefix);
             }
         }
     }

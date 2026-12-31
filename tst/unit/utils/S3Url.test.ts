@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { toHttpsPathStyleS3Url } from '../../../src/utils/S3Url';
+import { toHttpsPathStyleS3Url, toS3Uri } from '../../../src/utils/S3Url';
+
+describe('toS3Uri', () => {
+    it('encodes each object key segment without changing its path structure', () => {
+        expect(toS3Uri('my-bucket', 'release files/#1%20/artifact/code?.zip')).toBe(
+            's3://my-bucket/release%20files/%231%2520/artifact/code%3F.zip',
+        );
+    });
+});
 
 describe('toHttpsPathStyleS3Url', () => {
     it('builds a region-scoped HTTPS path-style URL for standard partitions', () => {
