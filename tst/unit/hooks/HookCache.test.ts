@@ -1,16 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookCache } from '../../../src/hooks/HookCache';
 
 describe('HookCache', () => {
     let clock: number;
-    const now = () => clock;
 
     beforeEach(() => {
         clock = 1000;
+        vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
     });
 
     it('caches configurations and rules under separate namespaces', async () => {
-        const cache = new HookCache({ ttlMs: 100, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 100, maxEntries: 10 });
         const cfgLoader = vi.fn().mockResolvedValue('cfg');
         const ruleLoader = vi.fn().mockResolvedValue('rule R {}');
 
@@ -24,7 +28,7 @@ describe('HookCache', () => {
     });
 
     it('invalidateAll clears both namespaces', async () => {
-        const cache = new HookCache({ ttlMs: 100, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 100, maxEntries: 10 });
         const cfgLoader = vi.fn().mockResolvedValue('cfg');
         const ruleLoader = vi.fn().mockResolvedValue('rule');
 
@@ -39,7 +43,7 @@ describe('HookCache', () => {
     });
 
     it('invalidateRuleContent forces the next rule load without touching cached configurations', async () => {
-        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10 });
         const cfgLoader = vi.fn().mockResolvedValue('cfg');
         const ruleLoader = vi.fn().mockResolvedValue('rule');
 
@@ -54,7 +58,7 @@ describe('HookCache', () => {
     });
 
     it('invalidateRuleContent only evicts the matching rule uri', async () => {
-        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10 });
         const loaderA = vi.fn().mockResolvedValue('a');
         const loaderB = vi.fn().mockResolvedValue('b');
 
@@ -69,7 +73,7 @@ describe('HookCache', () => {
     });
 
     it('applies the configured ttl to both namespaces', async () => {
-        const cache = new HookCache({ ttlMs: 100, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 100, maxEntries: 10 });
         const cfgLoader = vi.fn().mockResolvedValue('cfg');
         const ruleLoader = vi.fn().mockResolvedValue('rule');
 
@@ -84,7 +88,7 @@ describe('HookCache', () => {
     });
 
     it('bounds each namespace independently rather than sharing one budget', async () => {
-        const cache = new HookCache({ ttlMs: 1000, maxEntries: 2, now });
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 2 });
         const loaders = new Map(['a', 'b', 'c'].map((key) => [key, vi.fn().mockResolvedValue(key)]));
 
         for (const [key, loader] of loaders) {
@@ -100,7 +104,7 @@ describe('HookCache', () => {
     });
 
     it('coalesces concurrent loads of the same key into one call', async () => {
-        const cache = new HookCache({ ttlMs: 100, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 100, maxEntries: 10 });
         let resolveLoad!: (value: string) => void;
         const loader = vi.fn().mockReturnValue(new Promise<string>((resolve) => (resolveLoad = resolve)));
 
@@ -114,7 +118,7 @@ describe('HookCache', () => {
     });
 
     it('does not cache a rejected load', async () => {
-        const cache = new HookCache({ ttlMs: 100, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 100, maxEntries: 10 });
         const loader = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce('ok');
 
         await expect(cache.getConfiguration('T', loader)).rejects.toThrow('boom');
@@ -123,7 +127,7 @@ describe('HookCache', () => {
     });
 
     it('invalidateConfiguration evicts only that hook', async () => {
-        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10 });
         const loaderA = vi.fn().mockResolvedValue('a');
         const loaderB = vi.fn().mockResolvedValue('b');
 
@@ -138,7 +142,7 @@ describe('HookCache', () => {
     });
 
     it('does not keep a load that was in flight when its key was invalidated', async () => {
-        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10 });
         let resolveStale!: (value: string) => void;
         const staleLoader = vi.fn().mockReturnValue(new Promise<string>((resolve) => (resolveStale = resolve)));
         const freshLoader = vi.fn().mockResolvedValue('fresh');
@@ -153,7 +157,7 @@ describe('HookCache', () => {
     });
 
     it('caches the hook list until invalidateHookList', async () => {
-        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10, now });
+        const cache = new HookCache({ ttlMs: 1000, maxEntries: 10 });
         const loader = vi.fn().mockResolvedValue([{ typeName: 'T', typeArn: 'arn:t' }]);
 
         await cache.getHookList(loader);

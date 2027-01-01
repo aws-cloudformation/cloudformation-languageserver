@@ -1,10 +1,9 @@
-import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { DataStore } from '../datastore/DataStore';
 import { LoggerFactory } from '../telemetry/LoggerFactory';
 import { ScopedTelemetry } from '../telemetry/ScopedTelemetry';
 import { Measure, Telemetry } from '../telemetry/TelemetryDecorator';
-import { readFileIfExistsAsync } from '../utils/File';
+import { readdirRecursive, readFileIfExistsAsync } from '../utils/File';
 import { GetSchemaTask } from './GetSchemaTask';
 import { LocalSchemas, LocalSchemasType, LocalStoreKey } from './LocalSchemas';
 import { CloudFormationResourceSchema } from './SamSchemaTransformer';
@@ -60,7 +59,7 @@ export async function getLocalSchemas(dirs: readonly string[]): Promise<Map<stri
     for (const dir of dirs) {
         let entries: string[];
         try {
-            const allEntries = await readdir(dir, { recursive: true });
+            const allEntries = await readdirRecursive(dir);
             entries = allEntries.filter((entry) => entry.endsWith('.json')).toSorted();
         } catch {
             continue;

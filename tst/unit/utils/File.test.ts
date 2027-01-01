@@ -1,8 +1,9 @@
 import { randomUUID as v4 } from 'crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'fs';
-import { rename } from 'fs/promises';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { readdir, rename } from 'fs/promises';
 import { join } from 'path';
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach, afterEach } from 'vitest';
+import { LoggerFactory } from '../../../src/telemetry/LoggerFactory';
 import {
     asyncDirSync,
     asyncFileSync,
@@ -21,7 +22,7 @@ const { rename: realRename } = await vi.hoisted(async () => await import('fs/pro
 
 vi.mock('fs/promises', async (importOriginal) => {
     const actual = await importOriginal<typeof import('fs/promises')>();
-    return { ...actual, rename: vi.fn(actual.rename) };
+    return { ...actual, readdir: vi.fn(actual.readdir), rename: vi.fn(actual.rename) };
 });
 
 describe('File', () => {
@@ -42,6 +43,65 @@ describe('File', () => {
 
     afterAll(() => {
         rmSync(testDir, { recursive: true, force: true });
+    });
+
+    describe('readdirRecursive', () => {
+        const registry = join(testDir, 'registry');
+        const nestedFile = join('nested', 'schema.json');
+        const nodeVersion = process.versions.node;
+
+        beforeAll(() => {
+            mkdirSync(join(registry, 'nested'), { recursive: true });
+            writeFileSync(join(registry, nestedFile), '{}');
+            // File selects its implementation on import and expects the logger initialized by the test setup.
+            vi.doMock('../../../src/telemetry/LoggerFactory', () => ({ LoggerFactory }));
+        });
+
+        afterEach(() => {
+            Object.defineProperty(process.versions, 'node', { value: nodeVersion });
+        });
+
+        afterAll(() => {
+            vi.doUnmock('../../../src/telemetry/LoggerFactory');
+            vi.resetModules();
+        });
+
+        it.each([
+            ['18.15.0', false],
+            ['18.16.1', false],
+            ['18.17.0', true],
+            ['19.9.0', false],
+            ['20.0.0', false],
+            ['20.1.0', true],
+            ['24.19.0', true],
+        ] as const)('returns nested paths on Node %s (native recursion: %s)', async (version, native) => {
+            Object.defineProperty(process.versions, 'node', { value: version });
+            vi.resetModules();
+            const { readdirRecursive } = await import('../../../src/utils/File');
+            vi.mocked(readdir).mockClear();
+
+            const entries = await readdirRecursive(registry);
+
+            expect(entries.toSorted()).toEqual(['nested', nestedFile]);
+            expect(readdir).toHaveBeenCalledWith(registry, native ? { recursive: true } : { withFileTypes: true });
+        });
+
+        it('terminates linked directory cycles with the Node 18.15 fallback', async () => {
+            const cycleRegistry = join(testDir, 'cycle-registry');
+            const cycleTarget = join(testDir, 'cycle-target');
+            mkdirSync(cycleRegistry);
+            mkdirSync(cycleTarget);
+            writeFileSync(join(cycleTarget, 'schema.json'), '{}');
+            symlinkSync(cycleTarget, join(cycleRegistry, 'linked'), 'junction');
+            symlinkSync(cycleRegistry, join(cycleTarget, 'back'), 'junction');
+            Object.defineProperty(process.versions, 'node', { value: '18.15.0' });
+            vi.resetModules();
+            const { readdirRecursive } = await import('../../../src/utils/File');
+
+            const entries = await readdirRecursive(cycleRegistry);
+
+            expect(entries.toSorted()).toEqual(['linked', join('linked', 'back'), join('linked', 'schema.json')]);
+        });
     });
 
     describe('readFileIfExists', () => {

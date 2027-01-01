@@ -8,7 +8,6 @@ const HookListKey = 'all';
 export type HookCacheOptions = {
     ttlMs?: number;
     maxEntries?: number;
-    now?: () => number;
 };
 
 type LoaderContext<V> = {
@@ -17,14 +16,13 @@ type LoaderContext<V> = {
 
 type Cache<V extends NonNullable<unknown>> = LRUCache<string, V, LoaderContext<V>>;
 
-function createCache<V extends NonNullable<unknown>>(ttlMs: number, maxEntries: number, now: () => number): Cache<V> {
+function createCache<V extends NonNullable<unknown>>(ttlMs: number, maxEntries: number): Cache<V> {
     return new LRUCache<string, V, LoaderContext<V>>({
         max: Math.max(1, maxEntries),
         ttl: ttlMs,
         ttlResolution: 0,
         ignoreFetchAbort: true,
         noDeleteOnFetchRejection: false,
-        perf: { now },
         fetchMethod: async (_key, _staleValue, { context }) => await context.loader(),
     });
 }
@@ -46,10 +44,10 @@ export class HookCache {
     private readonly rules: Cache<string>;
     private readonly hookLists: Cache<HookSummary[]>;
 
-    constructor({ ttlMs = DefaultTtlMs, maxEntries = DefaultMaxEntries, now = Date.now }: HookCacheOptions = {}) {
-        this.configs = createCache(ttlMs, maxEntries, now);
-        this.rules = createCache(ttlMs, maxEntries, now);
-        this.hookLists = createCache(ttlMs, 1, now);
+    constructor({ ttlMs = DefaultTtlMs, maxEntries = DefaultMaxEntries }: HookCacheOptions = {}) {
+        this.configs = createCache(ttlMs, maxEntries);
+        this.rules = createCache(ttlMs, maxEntries);
+        this.hookLists = createCache(ttlMs, 1);
     }
 
     async getConfiguration(typeName: string, loader: () => Promise<string>): Promise<string> {

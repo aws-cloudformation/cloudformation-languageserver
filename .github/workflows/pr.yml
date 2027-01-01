@@ -56,6 +56,29 @@ jobs:
           language: TypeScript
           label: code-coverage/vitest
 
+  pr-build-test-nodejs-18:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node.js 18.15.0
+        uses: actions/setup-node@v6
+        with:
+          node-version: '18.15.0'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Legacy Bundle
+        run: npm run bundle:alpha -- --env rebuild=true --env buildTarget=legacy --env skipWheels=true
+
+      - name: Test Legacy Bundle
+        env:
+          STABILITY_TEST_DURATION: 30s
+          STANDALONE_PATH: ./bundle/production/cfn-lsp-server-standalone.js
+        run: npm run test:stability
+
   pr-build-test-go:
     needs: [ get-configs ]
     strategy:

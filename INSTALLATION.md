@@ -9,7 +9,7 @@ This guide covers installing and configuring the CloudFormation Language Server 
 
 ## Prerequisites
 
-1. [Node.js](https://nodejs.org/en) 24.x (version 24.19.0 or newer) for standard builds. Use Node.js 18.x only with the legacy Linux glibc 2.28 builds listed below.
+The platform ZIPs run on [Node.js](https://nodejs.org/en) 18.15.0 or later in the 18.x series, or on Node.js 20 and newer. On Linux systems that need glibc 2.28 compatibility, choose the legacy Linux ZIP for your architecture.
 
 ## Install from npm
 
@@ -31,7 +31,7 @@ Download the latest release for your platform from [GitHub Releases](https://git
 
 ### Available Builds
 
-| Platform | Architecture | Node Version | Asset |
+| Platform | Architecture | Build-time Node Version | Asset |
 |----------|--------------|--------------|-------|
 | macOS | ARM64 (Apple Silicon) | 24 | `cloudformation-languageserver-*-darwin-arm64-node24.zip` |
 | macOS | x64 (Intel) | 24 | `cloudformation-languageserver-*-darwin-x64-node24.zip` |

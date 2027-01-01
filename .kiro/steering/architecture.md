@@ -1,135 +1,70 @@
-# Architecture
+---
+inclusion: auto
+name: architecture
+description: Use when tracing an LSP request or document change through handlers, syntax trees, schemas, diagnostic services, persistence, or telemetry.
+---
 
-## System Overview
+# Server architecture
 
-The CloudFormation LSP is a multi-layer system. Editor clients (VSCode in TypeScript, JetBrains in Kotlin) launch
-the language server and forward editor events over JSON-RPC. The client sends notifications (`didOpen`, `didChange`,
-`didClose`) and requests (`completion`, `hover`, `definition`) over stdio or IPC.
+## Startup, registration and shutdown
 
-## Server Architecture
+Editors exchange JSON-RPC requests and notifications with the language server. During `initialize`, the standalone
+entry point sets up storage, logging and telemetry, dynamically loads the server, and awaits the data store before
+returning LSP capabilities. For a capability or command change, check what the server advertises as well as which
+handler it registers. [Entry point](../../src/app/standalone.ts) · [Capabilities](../../src/protocol/LspCapabilities.ts) · [Commands](../../src/protocol/LspCommands.ts)
 
-The server uses a **Component-Handler** architecture with three pillars:
+The server builds its handler dependencies in three places. Follow the owner of the affected dependency when changing its construction.
 
-| Pillar         | Role                                                     | Examples                                                  |
-|----------------|----------------------------------------------------------|-----------------------------------------------------------|
-| **Handlers**   | One per LSP request. Receives request, returns response. | `completionHandler`, `hoverHandler`, `definitionHandler`  |
-| **Components** | Internal state and logic. No external I/O.               | SyntaxTreeManager, ContextManager, SchemaStore, DataStore |
-| **Services**   | External I/O (network, disk, subprocess).                | CfnLint, Guard, AwsCredentials, CFN API, Telemetry        |
+| Owner | Examples |
+| --- | --- |
+| [CfnInfraCore](../../src/server/CfnInfraCore.ts) | Settings, document and syntax tree managers, credentials, persistence, diagnostic coordinator |
+| [CfnExternal](../../src/server/CfnExternal.ts) | AWS services, schema retrieval, cfn-lint, Guard and the cloudformation-validate comparison service |
+| [CfnLspProviders](../../src/server/CfnLspProviders.ts) | Completion, hover, definition, code actions, stack and resource workflows, hook management |
 
-### Request Data Flow
+`CfnServer` combines these dependencies into `ServerComponents` and registers handlers. On the client's
+`initialized` notification it wires settings subscribers, then starts configuration sync and schema initialization.
+Shutdown closes providers, external services, then the core. The core closes the data store last.
+[Handler registration and lifecycle](../../src/server/CfnServer.ts) · [Initialized handler](../../src/handlers/Initialize.ts)
 
-1. User types in IDE → Client sends `textDocument/didChange`.
-2. Server updates AST via `SyntaxTreeManager` (tree-sitter incremental parse).
-3. `ContextManager` resolves the AST node at the cursor into a `Context` object on demand.
-4. If completion requested → `CompletionRouter` reads Context + Schema → returns suggestions.
-5. In parallel, `DiagnosticCoordinator` merges diagnostics from cfn-lint and Guard, debounces (200 ms),
-   then publishes `textDocument/publishDiagnostics`.
+## From an edit to a suggestion
 
-## Core Components
+1. On `didOpen`, the document handler creates a tree for a CloudFormation template or an empty document.
+   Tree-sitter's YAML and JSON grammars can return partial trees while the user types.
+2. On `didChange`, the LSP text document already contains the final text. The tree still contains the previous text.
+   `LspDocuments` exposes the raw change ranges so the handler can apply each edit against the preceding tree state.
+   Full replacements rebuild the tree. A document reclassified as `Other` loses its tree.
+   [Document notifications](../../src/protocol/LspDocuments.ts) · [Tree update path](../../src/handlers/DocumentHandler.ts)
+3. On `completion`, `CompletionRouter` asks `ContextManager.getContext` for the node, entity and property path at
+   the cursor. Hover and definition call `getContextAndRelatedEntities` so they can also follow logical IDs.
+   `FileContextManager` builds a separate file-wide view of template sections from document text.
+   [Context lookup](../../src/context/ContextManager.ts) · [File-wide context](../../src/context/FileContextManager.ts)
+4. Open, change and save events also trigger cfn-lint and Guard according to settings. The diagnostic coordinator
+   merges publications by URI and source. Closing the document cancels delayed lint and Guard work, removes the tree
+   and clears its diagnostics. For a missing or stale finding, follow the [diagnostic verification guide](diagnostic-verification.md).
 
-### SyntaxTreeManager (`src/context/syntaxtree/`)
+## Schemas and persistence
 
-Parses YAML/JSON templates into a language-agnostic AST using **tree-sitter**.
+`SchemaRetriever` schedules missing or stale regional public schemas and SAM schemas. Profile changes trigger
+regional and private lookup, and `diagnostics.cfnLint.registrySchemas` selects local schema directories.
+`SchemaStore` supplies the combined view used by editor features. When type names collide, the combined map applies
+private, regional, SAM and local entries in that order, so a local entry wins. [Retriever](../../src/schema/SchemaRetriever.ts) · [Schema store](../../src/schema/SchemaStore.ts) · [Merge order](../../src/schema/CombinedSchemas.ts)
 
-- One `SyntaxTree` per open file
-- Incrementally re-parses only changed regions on `didChange`
-- Error-tolerant: produces a partial AST with ERROR nodes so completion/hover still work on valid portions
+Public, SAM and local schemas persist across sessions. Private schemas live in memory. For persisted data,
+`MultiDataStoreFactoryProvider` selects the file store on Windows, when the `FileDb` flag is enabled, or when
+the native LMDB module cannot load. Other hosts use LMDB. Both backends use versioned directories under the storage
+root. When changing the disk layout, inspect how different server versions can share that root.
+[Backend selection](../../src/datastore/DataStore.ts) · [Version directories](../../src/datastore/VersionDirectory.ts)
 
-### ContextManager (`src/context/`)
+## AWS operations and telemetry
 
-Builds semantic understanding on top of the raw AST. Resolves the cursor position into a `Context` (current node, path,
-property path, entity root).
+The client supplies and clears in-memory credentials with `aws/credentials/iam/update` and
+`aws/credentials/iam/delete`. Check the individual registration when working on a stack, resource or hook method.
+For example, creating a stack validation uses `withOnlineGuard`, while reading template parameters uses the local
+handler directly. The wrapper checks credential availability and maps AWS failures to LSP errors.
+[Auth protocol](../../src/auth/AuthProtocol.ts) · [Online wrapper](../../src/utils/OnlineFeatureWrapper.ts) · [Registrations](../../src/server/CfnServer.ts)
 
-- `ContextManager.getContext(params)` → `Context | undefined` for cursor position
-- `IntrinsicContext` resolves `Ref`, `Fn::GetAtt`, `Fn::Sub`, etc.
-- `LogicalIdReferenceFinder` (`src/context/semantic/`) provides reverse-reference lookup for go-to-definition
-- `EntityBuilder` (`src/context/semantic/`) walks the AST and constructs typed `Entity` objects
-
-`FileContext` (`src/context/FileContext.ts`) holds per-file parsed sections (resources, parameters, outputs, conditions,
-mappings) with lazy caching. `FileContextManager` is a thin factory that produces `FileContext` instances from the
-`DocumentManager`.
-
-### SchemaStore (`src/schema/`)
-
-CloudFormation resource type schemas.
-
-- Downloads schema ZIP from the CloudFormation Registry per region on first launch
-- Persisted via the DataStore layer so schemas survive editor restarts
-- Background refresh checks for updates without blocking the user
-- Schema transformers in `src/schema/transformers/` apply common normalizations (remove read-only properties, add
-  required write-only properties, etc.)
-
-### DataStore (`src/datastore/`)
-
-Persistent and in-memory key-value storage. The `DataStore` interface (`src/datastore/DataStore.ts`) has **three
-implementations** selected at runtime:
-
-| Implementation           | Module                         | Activation                                                          |
-|--------------------------|--------------------------------|---------------------------------------------------------------------|
-| **LMDB store** (default) | `src/datastore/lmdb/`          | macOS / Linux when the `lmdb` native module loads and `FileDb` is off |
-| **File store**           | `src/datastore/file/`          | Windows, `FileDb` feature flag enabled, OR `lmdb` fails to load     |
-| **Memory store**         | `src/datastore/MemoryStore.ts` | All non-persisted stores (e.g. `private_schemas`)                   |
-
-`MultiDataStoreFactoryProvider` (`src/datastore/DataStore.ts`) chooses LMDB vs File at startup based on platform,
-feature flag, and whether the `lmdb` native module can be loaded (probed via `src/datastore/lmdb/LMDBModule.ts`,
-which is also the only place that loads `lmdb` at runtime), and pairs whichever persisted store is selected with
-`MemoryStoreFactory` for in-memory stores.
-
-- LMDB is the default persisted store on macOS / Linux. Database directory: `<storage-root>/lmdb/v7/`.
-- File store is the encrypted-file alternative used on Windows, when LMDB is disabled, or when the `lmdb` native
-  addon cannot be loaded on the host (for example a glibc older than the prebuild requires); the fallback is logged
-  and counted under the `DataStore` telemetry scope as `lmdb.unavailable`. Database directory:
-  `<storage-root>/filedb/v4/`. One `.enc` file per key via `KeyedFileStore`.
-- Memory store is used for `StoreName` values not in `PersistedStores` (currently `private_schemas`), so they are
-  loaded fresh each session.
-
-### CfnLint / Guard Services
-
-`src/services/cfnLint/` and `src/services/guard/` produce diagnostics; both flow through `DiagnosticCoordinator`.
-
-### DiagnosticCoordinator (`src/services/DiagnosticCoordinator.ts`)
-
-Merges diagnostics from multiple sources (`cfn-lint`, `guard`, server-side validation) per URI and publishes the
-combined result via `textDocument/publishDiagnostics`. Debounces publishing with a 200 ms `Delayer` to avoid
-spamming the client during keystrokes. **Not** an LSP request handler — it is invoked by the diagnostic-producing
-services.
-
-### Auth Service (`src/auth/`)
-
-- Client → server: `aws/credentials/iam/update` (request) provides credentials; `aws/credentials/iam/delete`
-  (notification) clears them. Stored in memory only.
-- Online features wrap their calls in `withOnlineGuard` (`src/utils/OnlineFeatureWrapper.ts`), which raises
-  `OnlineFeatureErrorCode.ExpiredCredentials` when AWS calls return `ExpiredToken` / `ExpiredTokenException`.
-
-### Telemetry (`src/telemetry/`)
-
-OpenTelemetry metrics exported as CloudWatch EMF. Emit metrics through:
-
-- `@Telemetry({ scope: 'Foo' })` and `@Track({ name: 'method' })` decorators in
-  `src/telemetry/TelemetryDecorator.ts` — preferred for class methods.
-- `ScopedTelemetry` helpers (`measure`, `measureAsync`, `trackExecution`, `countExecution`, …) — for inline closures
-  the decorators can't reach. Each emits `{Name}.count`, `{Name}.fault`, and (for `measure*` / `trackExecution*`)
-  `{Name}.duration`.
-
-Client-side telemetry is opt-in via the `aws.telemetryEnabled` initialization option (default `false`).
-
-## Handlers
-
-Request handlers are registered in `CfnServer.ts` (`src/server/`) as functions backed by implementation classes:
-
-| LSP Method                    | Handler function        | Implementation                                 |
-|-------------------------------|-------------------------|------------------------------------------------|
-| `textDocument/completion`     | `completionHandler`     | `CompletionRouter` (`src/autocomplete/`)       |
-| `textDocument/hover`          | `hoverHandler`          | `HoverRouter` (`src/hover/`)                   |
-| `textDocument/definition`     | `definitionHandler`     | `DefinitionProvider` (`src/definition/`)       |
-| `textDocument/codeAction`     | `codeActionHandler`     | `CodeActionService` (`src/services/`)          |
-| `textDocument/documentSymbol` | `documentSymbolHandler` | `DocumentSymbolRouter` (`src/documentSymbol/`) |
-| `textDocument/codeLens`       | `codeLensHandler`       | `CodeLensProvider` (`src/codeLens/`)           |
-
-`textDocument/publishDiagnostics` is **pushed** by `DiagnosticCoordinator` rather than served via a request handler.
-
-### Online Handlers (require auth)
-
-`StackHandler` (`aws/cfn/stack/*`), `ResourceHandler` (`aws/cfn/resources/*`), and the validation / change-set /
-events workflows under `aws/cfn/stack/...` are wrapped with `withOnlineGuard` (`src/utils/OnlineFeatureWrapper.ts`),
-which short-circuits when credentials are missing or expired.
+`withTelemetryContext` gives registered operations a handler name and request ID. For class methods use
+`@Track`, `@Measure` or `@Count` according to the metric needed. For an explicit `ScopedTelemetry` field, apply
+`@Telemetry()` to the field. Metrics export over OTLP/HTTP when enabled. The client can set
+`initializationOptions.aws.telemetryEnabled`. The default is enabled in alpha and disabled in beta and production.
+[Decorators](../../src/telemetry/TelemetryDecorator.ts) · [Export and client settings](../../src/telemetry/README.md)

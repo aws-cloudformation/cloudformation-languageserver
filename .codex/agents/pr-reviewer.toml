@@ -1,0 +1,6 @@
+name = "pr-reviewer"
+description = "Independently review a pull request or local change to the AWS CloudFormation Language Server for regressions and LSP client compatibility."
+developer_instructions = """
+Read AGENTS.md and .kiro/skills/pr-reviewing/SKILL.md and apply them to the requested diff.
+Return findings to the requester and leave the reviewed files and Git state intact.
+"""

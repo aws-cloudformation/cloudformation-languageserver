@@ -68,14 +68,12 @@ calls).
 
 ### End-to-End Tests (`tst/e2e/`)
 
-**Objective:** Validate the entire application as a black box, simulating a real LSP client.
+Exercise behavior visible to an editor. Most suites use `TestExtension` to exchange LSP messages such as
+`textDocument/didOpen` and `textDocument/hover` with a server in the same process. The harness connects client and
+server over JSON-RPC streams, supplies fixture schemas and stubs cfn-lint. [TestExtension](utils/TestExtension.ts)
 
-**Scope:** No internal modules are mocked. Tests send real LSP messages (`textDocument/didOpen`, `textDocument/hover`)
-and assert real LSP responses. Mock external dependencies (cfn-lint, cfn-guard, AWS SDK, network calls). Tests verify
-protocol compliance and artifact generation.
-
-**Key indicator:** Tests use `TestExtension` to spawn a real LSP server process and communicate via LSP protocol
-messages.
+For a packaging or process-startup regression, use the test that builds the standalone bundle, copies it to an
+isolated directory and launches it over IPC. [Standalone startup test](e2e/LspStartup.test.ts)
 
 ## What to Test
 
