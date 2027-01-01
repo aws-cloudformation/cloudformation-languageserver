@@ -214,6 +214,30 @@ describe('LocalCfnLintExecutor', () => {
         });
     });
 
+    describe('file type handling', () => {
+        test('should pass GitSync deployment files via --deployment-files', async () => {
+            vi.mocked(spawn).mockReturnValue(createMockChildProcess(0, '[]'));
+
+            const executor = new LocalCfnLintExecutor(mockCfnLintPath, mockSettings);
+            await executor.lintFile(mockFilePath, mockUri, CloudFormationFileType.GitSyncDeployment);
+
+            const spawnArgs = vi.mocked(spawn).mock.calls[0][1] as string[];
+            expect(spawnArgs.slice(-2)).toEqual(['--deployment-files', mockFilePath]);
+            expect(spawnArgs).not.toContain('--');
+        });
+
+        test('should pass templates positionally after --', async () => {
+            vi.mocked(spawn).mockReturnValue(createMockChildProcess(0, '[]'));
+
+            const executor = new LocalCfnLintExecutor(mockCfnLintPath, mockSettings);
+            await executor.lintFile(mockFilePath, mockUri, CloudFormationFileType.Template);
+
+            const spawnArgs = vi.mocked(spawn).mock.calls[0][1] as string[];
+            expect(spawnArgs.slice(-2)).toEqual(['--', mockFilePath]);
+            expect(spawnArgs).not.toContain('--deployment-files');
+        });
+    });
+
     describe('settings passthrough', () => {
         test('should pass default settings as CLI args', async () => {
             vi.mocked(spawn).mockReturnValue(createMockChildProcess(0, '[]'));
