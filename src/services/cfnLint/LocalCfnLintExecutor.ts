@@ -49,13 +49,17 @@ export class LocalCfnLintExecutor {
         fileType: CloudFormationFileType,
         workspaceRoot?: string,
     ): Promise<PublishDiagnosticsParams[]> {
-        const rawDiagnostics = await this.executeCfnLint(filePath, workspaceRoot);
+        const rawDiagnostics = await this.executeCfnLint(filePath, fileType, workspaceRoot);
         return toPublishDiagnostics(rawDiagnostics, uri);
     }
 
-    private async executeCfnLint(filePath: string, workspaceRoot?: string): Promise<CfnLintDiagnostic[]> {
+    private async executeCfnLint(
+        filePath: string,
+        fileType: CloudFormationFileType,
+        workspaceRoot?: string,
+    ): Promise<CfnLintDiagnostic[]> {
         return await new Promise((resolve, reject) => {
-            const args = this.buildArgs(filePath);
+            const args = this.buildArgs(filePath, fileType);
             const child = spawn(this.cfnLintPath, args, {
                 stdio: ['ignore', 'pipe', 'pipe'],
                 cwd: workspaceRoot,
@@ -105,7 +109,7 @@ export class LocalCfnLintExecutor {
         });
     }
 
-    private buildArgs(filePath: string): string[] {
+    private buildArgs(filePath: string, fileType: CloudFormationFileType): string[] {
         const args = ['--format', 'json'];
 
         if (this.settings.includeChecks.length > 0) {
@@ -139,7 +143,11 @@ export class LocalCfnLintExecutor {
             args.push('--registry-schemas', schema);
         }
 
-        args.push('--', filePath);
+        if (fileType === CloudFormationFileType.GitSyncDeployment) {
+            args.push('--deployment-files', filePath);
+        } else {
+            args.push('--', filePath);
+        }
         return args;
     }
 }
