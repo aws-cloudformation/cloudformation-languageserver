@@ -1,5 +1,5 @@
 import { randomUUID as v4 } from 'crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { readdir, rename } from 'fs/promises';
 import { join } from 'path';
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach, afterEach } from 'vitest';
@@ -84,6 +84,23 @@ describe('File', () => {
 
             expect(entries.toSorted()).toEqual(['nested', nestedFile]);
             expect(readdir).toHaveBeenCalledWith(registry, native ? { recursive: true } : { withFileTypes: true });
+        });
+
+        it('terminates linked directory cycles with the Node 18.15 fallback', async () => {
+            const cycleRegistry = join(testDir, 'cycle-registry');
+            const cycleTarget = join(testDir, 'cycle-target');
+            mkdirSync(cycleRegistry);
+            mkdirSync(cycleTarget);
+            writeFileSync(join(cycleTarget, 'schema.json'), '{}');
+            symlinkSync(cycleTarget, join(cycleRegistry, 'linked'), 'junction');
+            symlinkSync(cycleRegistry, join(cycleTarget, 'back'), 'junction');
+            Object.defineProperty(process.versions, 'node', { value: '18.15.0' });
+            vi.resetModules();
+            const { readdirRecursive } = await import('../../../src/utils/File');
+
+            const entries = await readdirRecursive(cycleRegistry);
+
+            expect(entries.toSorted()).toEqual(['linked', join('linked', 'back'), join('linked', 'schema.json')]);
         });
     });
 
